@@ -1698,9 +1698,34 @@ function toast(msg) {
   toastTimer = setTimeout(() => { t.hidden = true; }, 2600);
 }
 
+// ---------------------------------------------------------------- speed readout
+// Counts frames, time spent drawing, and time the page was frozen by long jobs,
+// and shows them in the panel footer so slowness can be measured, not guessed.
+const speed = { frames: 0, work: 0, blocked: 0, t0: performance.now(), fps: 60, workMs: 0, blockedPct: 0 };
+try {
+  new PerformanceObserver((list) => {
+    for (const e of list.getEntries()) speed.blocked += e.duration;
+  }).observe({ type: 'longtask', buffered: false });
+} catch { /* not supported */ }
+function tickSpeed(workMs) {
+  speed.frames++;
+  speed.work += workMs;
+  const now = performance.now();
+  const dt = now - speed.t0;
+  if (dt < 1000) return;
+  speed.fps = Math.round((speed.frames * 1000) / dt);
+  speed.workMs = speed.work / Math.max(1, speed.frames);
+  speed.blockedPct = Math.min(100, Math.round((speed.blocked / dt) * 100));
+  speed.frames = 0; speed.work = 0; speed.blocked = 0; speed.t0 = now;
+  const hand = tracker.landmarker || tracker.worker ? ` · hand check ${Math.round(tracker.cost)} ms${tracker.worker ? ' (in the background)' : ''}` : '';
+  $('#speedInfo').textContent = `Speed: ${speed.fps} frames a second · drawing ${speed.workMs.toFixed(1)} ms · page frozen ${speed.blockedPct}% of the time${hand}`;
+  speed.onSecond?.();
+}
+
 // ---------------------------------------------------------------- draw loop
 function frame() {
   if (document.hidden) { requestAnimationFrame(frame); return; }
+  const tStart = performance.now();
   const r = tracker.latest;
   const playingDesc = sounding() ? current.desc : null;
   const pickedDesc = !playingDesc && r.pick ? describeStep(r.pick) : null;
@@ -1719,6 +1744,7 @@ function frame() {
   stage.draw();
   renderHint();
   if (r !== frame.lastR) { frame.lastR = r; renderPadStates(); }
+  tickSpeed(performance.now() - tStart);
   requestAnimationFrame(frame);
 }
 

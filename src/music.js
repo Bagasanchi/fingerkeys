@@ -192,6 +192,27 @@ export const SONG_PRESETS = [
     source: 'Estimate: chords and bar counts from Chordify’s auto-detected chart, which matches the song’s 2:29 length. The chart has no section names, so the parts are just 8-bar blocks with rough start times. Check by ear against the song.',
   },
   {
+    id: 'creep',
+    title: 'Creep – Radiohead (full song)',
+    key: 7, scale: 'major', tempo: 92, mode: 'chords', sound: 'nightdrive',
+    slots: ['G', 'B', 'C', 'Cm'],
+    estimate: 'estimate',
+    // The same four chords, one per bar, all the way through (about 88 bars, 3:50 at 92 BPM).
+    sections: [
+      { name: 'Intro', time: '0:00', rows: [[1, 2, 3, 4]] },
+      { name: 'Verse 1', time: '0:10', rows: [[1, 2, 3, 4], [1, 2, 3, 4], [1, 2, 3, 4], [1, 2, 3, 4]] },
+      { name: 'Chorus 1', time: '0:52', rows: [[1, 2, 3, 4], [1, 2, 3, 4]] },
+      { name: 'Verse 2', time: '1:13', rows: [[1, 2, 3, 4], [1, 2, 3, 4], [1, 2, 3, 4], [1, 2, 3, 4]] },
+      { name: 'Chorus 2', time: '1:55', rows: [[1, 2, 3, 4], [1, 2, 3, 4]] },
+      { name: 'Bridge', time: '2:16', rows: [[1, 2, 3, 4], [1, 2, 3, 4], [1, 2, 3, 4], [1, 2, 3, 4]] },
+      { name: 'Quiet part', time: '2:57', rows: [[1, 2, 3, 4], [1, 2, 3, 4]] },
+      { name: 'Last chorus', time: '3:18', rows: [[1, 2, 3, 4], [1, 2, 3, 4]] },
+      { name: 'Ending', time: '3:39', bars: 6, rows: [[1, 2, 3, 4], [1]], hold: 'Let the last G ring out to finish.' },
+    ],
+    help: 'The whole song, start to end: G, B, C and C minor, one chord per bar at 92 BPM, over and over. Fingers 1 to 4 play them in order. The green chip is the chord to play next. Tap any chip to jump there.',
+    source: 'Estimate: the four chords, the key of G and the 92 BPM tempo are well known. The section lengths are counted from the song’s lines, so the start times are rough. Check by ear against the song.',
+  },
+  {
     id: 'pop4',
     title: 'Four-chord pop (I V vi IV) in C',
     key: 0, scale: 'major', tempo: 90, mode: 'chords',

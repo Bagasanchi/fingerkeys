@@ -65,3 +65,17 @@ test('f u play-along bars: 40 bars, ends on A, can start from a part', async () 
   assert.equal(fromEnd.length, 8);
   assert.equal(fromEnd[0].chip, 32);
 });
+
+test('Creep full song: 90 bars of G B C Cm, ends on a held G', async () => {
+  const { SONG_PRESETS, songBars, sectionAt, presetRows } = await import('../src/music.js');
+  const creep = SONG_PRESETS.find((p) => p.id === 'creep');
+  const { bars, loop } = songBars(creep);
+  assert.equal(loop, false);
+  assert.equal(bars.length, 90);
+  assert.deepEqual(bars.slice(0, 4).map((b) => b.step), [1, 2, 3, 4]);
+  assert.equal(bars[88].kind, 'last');
+  assert.equal(bars[88].step, 1);
+  assert.equal(bars[89].kind, 'hold');
+  assert.equal(sectionAt(creep, 20).section.name, 'Chorus 1');
+  assert.equal(presetRows(creep).flat().length, 89);
+});
