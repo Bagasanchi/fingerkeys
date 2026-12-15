@@ -165,3 +165,26 @@ test('guitar strum: the song rhythm, then single soft notes in the ending', asyn
   assert.equal(guitarHit('pick', null, null, 'C', [48, 52, 55], 1).notes.length, 1);
   assert.equal(guitarHit('strum', p, null, 'Bm', [], 0), null);
 });
+
+test('f u solo: fingers, octaves and a ready-made track', async () => {
+  const { soloNotes, soloMatch, lineEvents, stepForMidi } = await import('../src/music.js');
+  const { stateAt } = await import('../src/takes.js');
+  const p = SONG_PRESETS.find((x) => x.id === 'fu');
+  const notes = soloNotes(p);
+  assert.equal(notes.length, Object.values(p.lines.lead).flat().length);
+  assert.deepEqual(notes.slice(0, 4).map((n) => n.step), [4, 5, 7, 4]); // E F# A E in B minor
+  assert.equal(stepForMidi(72, 11, 'minor'), 2); // the bent note sits with C#
+  notes.forEach((n, i) => {
+    assert.equal(n.i, i);
+    if (!i) return;
+    assert.ok(n.at >= notes[i - 1].at + notes[i - 1].len, `note ${i} starts after the one before`);
+    assert.notEqual(n.step, notes[i - 1].step, `note ${i} needs a new finger`); // otherwise it can't be played
+  });
+  assert.equal(soloMatch(notes, 2.6, 7).i, 2); // a little early still counts
+  assert.equal(soloMatch(notes, 0, 6), null);
+  const ev = lineEvents(p, 'lead');
+  for (const n of notes) assert.deepEqual(stateAt(ev, 96 + n.at / 4), [n.midi]);
+  assert.equal(stateAt(ev, 95), null);
+  assert.equal(stateAt(ev, 128), null);
+  assert.deepEqual(soloNotes({}), []);
+});

@@ -176,14 +176,14 @@ const FU_VERSE = [
   [[0, 5, 62], [7, 4, 62], [11, 3, 59]],
 ];
 const FU_LEAD = [
-  [[0, 1, 64], [1, 5, 66], [3, 3, 69], [6, 1, 64], [7, 4, 62], [11, 1, 59], [12, 2, 64], [14, 2, 62]],
+  [[0, 1, 64], [1, 2, 66], [3, 3, 69], [6, 1, 64], [7, 4, 62], [11, 1, 59], [12, 2, 64], [14, 2, 62]],
   [[0, 6, 61], [6, 2, 59], [8, 8, 57]],
-  [[1, 1, 54], [2, 1, 57], [3, 1, 59], [4, 1, 61], [5, 1, 69], [6, 1, 64], [7, 1, 62], [8, 2, 61], [10, 1, 61], [11, 1, 62], [12, 1, 64], [13, 1, 69], [14, 1, 71], [15, 1, 64]],
-  [[0, 8, 62], [10, 1, 69], [11, 1, 66], [12, 1, 64], [13, 1, 62], [14, 1, 59], [15, 1, 57]],
-  [[0, 2, 64], [2, 4, 66], [3, 3, 69], [6, 1, 64], [7, 4, 62], [11, 1, 59], [12, 2, 64], [14, 2, 62]],
+  [[1, 1, 54], [2, 1, 57], [3, 1, 59], [4, 1, 61], [5, 1, 69], [6, 1, 64], [7, 1, 62], [8, 3, 61], [11, 1, 62], [12, 1, 64], [13, 1, 69], [14, 1, 71], [15, 1, 64]],
+  [[0, 8, 62], [9, 1, 71], [10, 1, 69], [11, 1, 66], [12, 1, 64], [13, 1, 62], [14, 1, 59], [15, 1, 57]],
+  [[0, 2, 64], [2, 1, 66], [3, 3, 69], [6, 1, 64], [7, 4, 62], [11, 1, 59], [12, 2, 64], [14, 2, 62]],
   [[0, 6, 61], [6, 2, 59], [8, 8, 57]],
-  [[1, 1, 54], [2, 1, 57], [3, 5, 59], [9, 1, 69], [10, 2, 71], [12, 1, 69], [13, 1, 71], [14, 2, 73]],
-  [[0, 1, 71], [1, 1, 69], [2, 1, 71], [3, 3, 72], [6, 1, 71], [7, 2, 69], [9, 2, 64], [11, 2, 69], [13, 1, 62], [14, 2, 59]],
+  [[1, 1, 54], [2, 1, 57], [3, 5, 59], [8, 1, 61], [9, 1, 69], [10, 2, 71], [12, 1, 69], [13, 1, 71], [14, 2, 73]],
+  [[0, 1, 71], [1, 1, 69], [2, 1, 71], [3, 3, 72], [6, 1, 71], [7, 2, 69], [9, 1, 64], [10, 1, 66], [11, 2, 69], [13, 1, 62], [14, 1, 59], [15, 1, 57]],
 ];
 /** Puts bars of a line at their place in the song: { bar: notes }. */
 const at = (from, bars) => Object.fromEntries(bars.map((b, k) => [from + k, b]));
@@ -231,10 +231,10 @@ export const SONG_PRESETS = [
     leadInstrument: 'steel',
     lines: FU_LINES,
     // Build a song opens with this band, ready to record track by track.
-    setupVer: 3,
+    setupVer: 4,
     tracks: [
       { id: 'chords', part: 'chords', inst: 'steel' },
-      { id: 'lead', part: 'notes', inst: 'steel' },
+      { id: 'lead', part: 'notes', inst: 'steel', line: 'lead' }, // comes with the solo already in it
       { id: 'voice', part: 'voice', inst: null },
     ],
     estimate: 'estimate',
@@ -247,8 +247,8 @@ export const SONG_PRESETS = [
       { name: 'Lead guitar', time: '1:27', gain: 1.1, rows: [[1, 2, 3, 4], [1, 2, 3, 5]] },
       { name: 'Quiet ending', time: '1:56', tempo: 58.5, gain: 0.75, style: 'pluck', bars: 8, rows: [[1, 2, 3, 4], [1, 2, 3]], hold: 'Let the last A ring out to finish.' },
     ],
-    help: 'The whole song, start to end: one chord per bar at 66 BPM. Hold a chord and it is strummed in the song’s own rhythm. In the quiet ending it slows down and plays single ringing notes. Press Play along to hear the lead guitar and the vocal melody too. The green chip is the chord to play next. Tap any chip to jump there.',
-    source: 'Measured from the official recording with audio software: tempo, sections, strum rhythm, chord notes, lead guitar and vocal melody. There are no drums or bass in the song. Nobody has checked it by ear, and slides and bends are simplified.',
+    help: 'The whole song, start to end: one chord per bar at 66 BPM. Hold a chord and it is strummed in the song’s own rhythm. In the quiet ending it slows down and plays single ringing notes. Press Play along to hear the lead guitar and the vocal melody too, or choose Lead solo there to play the solo yourself. The green chip is the chord to play next. Tap any chip to jump there.',
+    source: 'Measured from the official recording with audio software: tempo, sections, strum rhythm, chord notes, lead guitar and vocal melody. There are no drums or bass in the song. Slides and bends are simplified.',
   },
   {
     id: 'creep',
@@ -458,4 +458,44 @@ export function invertVoicing(notes, hasBass) {
   while (out.includes(n)) n += 12;
   out.push(n);
   return out.sort((a, b) => a - b);
+}
+
+// ---------------------------------------------------------------- written lines (solos)
+/** The finger (1-7) for a note in a key. A bent note between two goes to the higher one. */
+export function stepForMidi(midi, rootPc, scaleId) {
+  const steps = SCALES[scaleId].steps;
+  for (const up of [0, 1, -1, 2]) {
+    const k = steps.indexOf((((midi + up - rootPc) % 12) + 12) % 12);
+    if (k >= 0) return k + 1;
+  }
+  return 1;
+}
+
+/** A song's solo as one list: { i, at, len, midi, step }, timed in sixteenths from its first bar. */
+export function soloNotes(p) {
+  const bars = Object.keys(p?.lines?.lead || {}).map(Number).sort((a, b) => a - b);
+  return bars
+    .flatMap((bar) => p.lines.lead[bar].map(([s, len, midi]) => ({ at: (bar - bars[0]) * 16 + s, len, midi, step: stepForMidi(midi, p.key, p.scale) })))
+    .map((n, i) => ({ i, ...n }));
+}
+
+/** The solo note a finger is meant for at `pos` (sixteenths), allowing for being a little early or late. */
+export function soloMatch(notes, pos, step, slack = 1) {
+  let best = null;
+  for (const n of notes) {
+    if (n.step !== step || pos < n.at - slack || pos > n.at + n.len + slack) continue;
+    if (!best || Math.abs(pos - n.at) < Math.abs(pos - best.at)) best = n;
+  }
+  return best;
+}
+
+/** A written line as Build-a-song events: { beat, v }. */
+export function lineEvents(p, which) {
+  const notes = Object.entries(p?.lines?.[which] || {})
+    .flatMap(([bar, ns]) => ns.map(([s, len, midi]) => ({ from: Number(bar) * 4 + s / 4, to: Number(bar) * 4 + (s + len) / 4, midi })))
+    .sort((a, b) => a.from - b.from);
+  return notes.flatMap((n, k) => {
+    const on = { beat: n.from, v: [n.midi] };
+    return notes[k + 1] && notes[k + 1].from <= n.to ? [on] : [on, { beat: n.to, v: null }];
+  });
 }

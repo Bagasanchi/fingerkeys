@@ -6,7 +6,7 @@ import { Stage, STEP_COLORS } from './stage.js';
 import { Recorder, Looper } from './recorder.js';
 import { Band } from './band.js';
 import {
-  KEY_ROOTS, SCALES, presetRows, sectionAt, songBars, noteForStep, diatonicChord, parseChord, voiceChord, usesFlats, pcName, pickNote, guitarHit, presetVoicing, shapeChord, invertVoicing, CHORD_SHAPES,
+  KEY_ROOTS, SCALES, presetRows, sectionAt, songBars, noteForStep, diatonicChord, parseChord, voiceChord, usesFlats, pcName, pickNote, guitarHit, presetVoicing, soloNotes, soloMatch, lineEvents, shapeChord, invertVoicing, CHORD_SHAPES,
 } from './music.js';
 import { ALL_PRESETS, SONGS, searchPresets } from './songs.js';
 import { BEATS, PARTS, DEFAULT_TRACKS, newTrack, snap16, stateAt, eventsIn, mergeTake, mergeVib, filledBars, TrackVoice } from './studio.js';
@@ -20,7 +20,7 @@ const defaults = {
   mode: 'notes', song: 'scale', custom: 'Am F C G', rootPc: 0, scaleId: 'major', octave: 4,
   bass: true, sevenths: false, strum: 0.15, hands: 'two', swap: false, instrument: 'piano', handVib: true, vibSense: 0.5, camId: '', camFlips: {}, lite: false, heightVol: false, tiltTone: true,
   sound: { ...DEFAULT_SOUND }, soundPreset: 'grand', recKind: 'video', voice: true, mic: 0.5, snap: true,
-  tempo: 80, click: false, chordStyle: 'hold', bandOn: true, melodyOn: true, bandVol: 0.6, practice: 1, buildGuide: true, guide: true,
+  tempo: 80, click: false, chordStyle: 'hold', bandOn: true, melodyOn: true, paPart: 'chords', soloGuide: true, bandVol: 0.6, practice: 1, buildGuide: true, guide: true,
 };
 let S = { ...defaults };
 try {
@@ -134,7 +134,11 @@ function describeStep(step, octShift = 0, modeOverride = null, shape = null) {
     };
   }
   const scale = SCALES[S.scaleId];
-  const { midi, degreeIndex, octaveUp } = noteForStep(step, { rootPc: S.rootPc, scaleId: S.scaleId, octave: S.octave + octShift });
+  const solo = soloOn();
+  const { midi: plain, degreeIndex, octaveUp } = noteForStep(step, { rootPc: S.rootPc, scaleId: S.scaleId, octave: S.octave + octShift - (solo ? 1 : 0) });
+  // In a solo the app finds the octave (and the bent notes): you only show the finger.
+  const due = solo ? soloDue(step) : null;
+  const midi = due ? due.midi + 12 * (S.octave - 4) : plain;
   const roman = scale.steps.length === 7 ? ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII'][degreeIndex] : `note ${degreeIndex + 1}`;
   return { notes: [midi], label: pcName(midi, flats), sub: roman + (octaveUp ? ' ↑' : ''), color };
 }
@@ -181,7 +185,7 @@ function setPlaying(step, octShift, gain, shape = null) {
     return;
   }
   buildCapture(d.notes);
-  const opts = { strumMs: strumMs(), gain };
+  const opts = { strumMs: strumMs(), gain: soloOn() ? gain * 1.6 : gain };
   if (picking()) startPicking(d, gain, octShift);
   else engine.noteOn(d.notes, opts);
   looper.capture('on', d.notes, opts);
@@ -268,6 +272,7 @@ function songFlow() {
 }
 
 function advanceSong(step) {
+  if (PA?.solo) { const n = soloDue(step); if (n) PA.hits.add(n.i); return; }
   if (PA) { if (playAlongNow()?.step === step) PA.hits.add(playAlongSlot()); return; }
   const flat = songFlow();
   if (!flat) return;
@@ -278,6 +283,7 @@ function advanceSong(step) {
 }
 
 function nextSongStep() {
+  if (PA?.solo) return PA.solo.due?.step || 0;
   const flat = songFlow();
   return flat ? flat[songPos % flat.length] : 0;
 }
@@ -707,6 +713,7 @@ function applySong(id) {
   const before = songPreset();
   S.song = id;
   S.songSetup = setupKey(id);
+  S.paPart = 'chords';
   songPos = 0;
   const p = songPreset();
   const changes = [];
@@ -790,7 +797,15 @@ function buildPanel() {
     save();
     if (PA && !PA.build) Tone.getTransport().bpm.value = sectionTempo(songPreset().sections?.[PA.bars[Math.max(0, PA.bar)].section]) * S.practice;
   });
-  $('#bandChk').addEventListener('change', (e) => { S.bandOn = e.target.checked; band.setOn(S.bandOn); $('#melodyChk').disabled = !S.bandOn; save(); });
+  $('#bandChk').addEventListener('change', (e) => { S.bandOn = e.target.checked; band.setOn(S.bandOn); $('#melodyChk').disabled = $('#soloGuideChk').disabled = !S.bandOn; save(); });
+  $('#soloGuideChk').addEventListener('change', (e) => { S.soloGuide = e.target.checked; save(); });
+  $('#paPartSeg').addEventListener('click', (e) => {
+    const v = e.target.closest('button')?.dataset.v;
+    if (!v || v === S.paPart) return;
+    stopPlayAlong(true);
+    S.paPart = v;
+    musicChanged();
+  });
   $('#melodyChk').addEventListener('change', (e) => { S.melodyOn = e.target.checked; save(); });
   $('#octDown').addEventListener('click', () => shiftOctave(-1));
   $('#octUp').addEventListener('click', () => shiftOctave(1));
@@ -1029,6 +1044,59 @@ function playAlongAvailable() {
   return S.mode === 'chords' && !!p.slots && !!presetRows(p) && p.meter !== 3; // the band only plays 4 beats a bar
 }
 
+// ---- Playing a solo: the fingers play single notes, the band strums the chords.
+function hasSolo() { return !!songPreset().lines?.lead; }
+function soloOn() { return S.paPart === 'solo' && !B.active && hasSolo() && playAlongAvailable(); }
+
+/** Where the solo is now, in sixteenths (negative while counting in). */
+function soloPos() {
+  if (!PA?.solo || PA.solo.tick0 == null) return null;
+  const tr = Tone.getTransport();
+  const pos = (tr.ticks - PA.solo.tick0) / (tr.PPQ / 4);
+  return pos < 0 ? pos : pos % PA.solo.len;
+}
+/** The solo note a finger is meant for right now, if any. */
+function soloDue(step) {
+  const pos = soloPos();
+  return pos == null ? null : soloMatch(PA.solo.notes, pos, step);
+}
+
+const LANE_PX = 26; // width of a sixteenth on the solo lane
+function buildSoloLane() {
+  const { notes, len } = PA.solo;
+  // The first two bars are repeated at the end, so the loop scrolls on smoothly.
+  const chips = [...notes, ...notes.filter((n) => n.at < 32).map((n) => ({ ...n, at: n.at + len }))];
+  const flats = usesFlats(S.rootPc, SCALES[S.scaleId].family);
+  $('#soloRun').innerHTML = chips.map((n) => `<span data-i="${n.i}" style="left:${n.at * LANE_PX}px;width:${n.len * LANE_PX - 3}px;--c:${STEP_COLORS[n.step - 1]}"><b>${n.step}</b><small>${pcName(n.midi, flats)}</small></span>`).join('');
+}
+
+/** Called every frame while a solo runs: scroll the lane, show the finger due now and next. */
+function paintSolo() {
+  const pos = soloPos();
+  if (pos == null) return;
+  $('#soloRun').style.transform = `translateX(${(-pos * LANE_PX).toFixed(1)}px)`;
+  const { notes } = PA.solo;
+  const now = notes.findLast((n) => n.at <= pos) || null;
+  const next = notes[now ? now.i + 1 : 0] || notes[0];
+  const sounding = now && pos < now.at + now.len + 0.25;
+  PA.solo.due = sounding && next.at - pos > 0.75 ? now : next;
+  const key = `${now?.i}|${sounding}|${PA.solo.due.i}|${PA.hits.size}`;
+  if (key === PA.solo.key) return;
+  PA.solo.key = key;
+  const flats = usesFlats(S.rootPc, SCALES[S.scaleId].family);
+  if (pos >= 0) {
+    $('#lsNowLabel').textContent = 'Now';
+    $('#lsNowF').textContent = sounding ? now.step : '·';
+    $('#lsNowC').textContent = sounding ? pcName(now.midi, flats) : '';
+  }
+  $('#lsNextF').textContent = next.step;
+  $('#lsNextC').textContent = pcName(next.midi, flats);
+  $$('#soloRun span').forEach((el) => el.classList.toggle('hit', PA.hits.has(Number(el.dataset.i))));
+  renderPadStates();
+}
+
+function soloScore(run) { return `You played ${run.hits.size} of ${run.solo.notes.length} solo notes on time`; }
+
 function paintPlayAlong() {
   const box = $('#playAlong');
   const ok = playAlongAvailable();
@@ -1042,11 +1110,18 @@ function paintPlayAlong() {
   const keep = sel.value;
   sel.innerHTML = parts.join('');
   if ([...sel.options].some((o) => o.value === keep)) sel.value = keep;
-  sel.disabled = !p.sections;
+  sel.disabled = !p.sections || soloOn();
+  $('#bandIntro').textContent = p.bandStyle === 'guitar' ? 'The other guitar plays the song with you.' : 'Drums and bass play the song under you, so it sounds like the full track.';
+  $('#soloField').hidden = !hasSolo();
+  $$('#paPartSeg button').forEach((b) => b.classList.toggle('on', b.dataset.v === (soloOn() ? 'solo' : 'chords')));
+  $('#soloHint').hidden = !soloOn();
+  $('#soloGuideRow').hidden = !soloOn();
+  $('#soloGuideChk').checked = S.soloGuide;
+  $('#soloGuideChk').disabled = !S.bandOn;
   $('#speedSel').value = String(S.practice);
   $('#bandChk').checked = S.bandOn;
-  $('#bandWhat').textContent = p.bandStyle === 'guitar' ? 'lead guitar, no drums in this song' : 'drums and bass';
-  $('#melodyField').hidden = !p.lines?.voice;
+  $('#bandWhat').textContent = p.bandStyle === 'guitar' ? (soloOn() ? 'rhythm guitar, no drums in this song' : 'lead guitar, no drums in this song') : 'drums and bass';
+  $('#melodyField').hidden = !p.lines?.voice || soloOn();
   $('#melodyChk').checked = S.melodyOn;
   $('#melodyChk').disabled = !S.bandOn;
   paintPlayAlongBtn();
@@ -1054,7 +1129,7 @@ function paintPlayAlong() {
 
 function paintPlayAlongBtn() {
   const btn = $('#playAlongBtn');
-  btn.textContent = PA ? 'Stop' : 'Play along';
+  btn.textContent = PA ? 'Stop' : soloOn() ? 'Play the solo' : 'Play along';
   btn.classList.toggle('on', !!PA);
 }
 
@@ -1074,10 +1149,20 @@ function barOfSection(i) {
 
 function renderLesson() {
   const el = $('#lesson');
+  $('#soloLane').hidden = !PA?.solo;
   if (!PA) { el.hidden = true; return; }
   el.hidden = false;
   $$('#lsBeats i').forEach((b, k) => b.classList.toggle('on', k <= PA.beat));
   const p = songPreset();
+  if (PA.solo) {
+    if (PA.bar < 0) {
+      $('#lsNowLabel').textContent = 'Get ready';
+      $('#lsNowF').textContent = PA.beat >= 0 ? String(4 - PA.beat) : '4';
+      $('#lsNowC').textContent = '';
+    }
+    $('#lsPart').textContent = `Solo · bar ${Math.max(0, PA.bar) + 1} of ${PA.bars.length}`;
+    return; // the rest is drawn by paintSolo
+  }
   if (PA.bar < 0) {
     // counting in
     const first = PA.bars[0];
@@ -1130,6 +1215,21 @@ async function prepareLines(p) {
   try { await band.prepareLead(p.leadInstrument); } catch (e) { console.warn(e); toast('The lead guitar didn’t load, so you’ll hear the song without it.'); }
 }
 
+/** When a run can start, on the transport's own clock: at once if nothing else is in
+ *  time with it, or else the next bar line. (Tone's nextSubdivision gives speaker-clock
+ *  time, which made every run after the first start late.) */
+function nextStart(tr) {
+  if (tr.state !== 'started') return 0;
+  if (clickId == null && looper.state !== 'playing') {
+    setPlaying(0, 0, 1); // a chord still being strummed was on the old clock
+    tr.stop();
+    tr.position = 0;
+    return 0;
+  }
+  return nextGrid(tr, tr.PPQ * 4);
+}
+const nextGrid = (tr, ticks) => `${Math.ceil((tr.ticks + tr.PPQ / 8) / ticks) * ticks}i`;
+
 async function startPlayAlong() {
   if (!started) { toast('Turn on the camera first, or choose “No camera”, then press Play along.'); return; }
   await Tone.start();
@@ -1138,15 +1238,19 @@ async function startPlayAlong() {
   if (looper.state === 'playing') looper.stopPlaying();
   const p = songPreset();
   const from = p.sections ? Number($('#startPartSel').value || 0) : 0;
-  const { bars, loop } = songBars(p, from);
+  const solo = soloOn();
+  // A solo run plays only the solo's bars and goes round until you stop.
+  const { bars, loop } = solo ? { bars: songBars(p, 0).bars.filter((b) => p.lines.lead[b.chip]), loop: true } : songBars(p, from);
   if (!bars.length) return;
   await prepareLines(p);
-  if (PA || songPreset() !== p) return; // pressed twice, or another song picked, while loading
+  if (PA || songPreset() !== p || soloOn() !== solo) return; // pressed twice, or another song picked, while loading
   const tr = Tone.getTransport();
   const bpmOf = (bar) => sectionTempo(p.sections?.[bar.section]) * S.practice;
   tr.bpm.value = bpmOf(bars[0]);
   const run = { bars, loop, bar: -1, half: false, beat: -1, tick: 0, hits: new Set(), id: null };
+  if (solo) run.solo = { notes: soloNotes(p), len: bars.length * 16, tick0: null, due: null, key: '' };
   PA = run;
+  if (solo) buildSoloLane();
   let beatLen = 60 / bpmOf(bars[0]);
   const q = () => beatLen;
   const draw = (fn, time) => Tone.getDraw().schedule(() => { if (PA === run) fn(); }, time);
@@ -1154,6 +1258,7 @@ async function startPlayAlong() {
     if (PA !== run) return;
     const i = run.tick++;
     if (i === 0) {
+      if (run.solo) run.solo.tick0 = Math.round(tr.getTicksAtTime(time)) + 4 * tr.PPQ;
       // Count-in: four clicks before the band starts.
       for (let k = 0; k < 4; k++) {
         engine.tick(time + k * q(), k === 0);
@@ -1165,6 +1270,7 @@ async function startPlayAlong() {
     if (b >= run.bars.length) {
       if (!run.loop) { draw(() => stopPlayAlong(false), time); return; }
       b %= run.bars.length;
+      if (run.solo && b === 0) draw(() => { toast(soloScore(run)); run.hits.clear(); }, time);
     }
     const bar = run.bars[b];
     const bpm = bpmOf(bar);
@@ -1174,7 +1280,11 @@ async function startPlayAlong() {
     const second = bar.second && slotChords()?.[bar.second.step - 1];
     if (band.on) {
       band.playBar(time, chord, { kind: bar.kind, fill: bar.fill, second, ...bandFeel(p, bar) });
-      playLines(p, bar, time, beatLen);
+      if (run.solo) {
+        const notes = presetVoicing(p, chord.name) || voiceChord(chord, { octave: 4, bass: true });
+        band.strumBar([...Array(16).keys()].map((s) => guitarHit('strum', p, p.sections?.[bar.section], chord.name, notes, s)), time, beatLen);
+        if (S.soloGuide) band.playLine('lead', p.lines.lead[bar.chip], time, beatLen, 0.45);
+      } else playLines(p, bar, time, beatLen);
     }
     for (let k = 0; k < 4; k++) {
       if (!band.on) engine.tick(time + k * q(), k === 0);
@@ -1184,7 +1294,7 @@ async function startPlayAlong() {
           run.half = k === 2;
           const now = playAlongNow();
           songPos = now.chip;
-          if (current.step === now.step && current.notes.length) run.hits.add(playAlongSlot());
+          if (!run.solo && current.step === now.step && current.notes.length) run.hits.add(playAlongSlot());
           renderProgression();
           renderPadStates();
         }
@@ -1192,7 +1302,7 @@ async function startPlayAlong() {
         renderLesson();
       }, time + k * q());
     }
-  }, '1m', tr.state === 'started' ? tr.nextSubdivision('1m') : 0);
+  }, '1m', nextStart(tr));
   if (tr.state !== 'started') tr.start('+0.1');
   paintPlayAlongBtn();
   renderLesson();
@@ -1211,6 +1321,7 @@ function stopPlayAlong(quiet) {
   renderPadStates();
   lastHint = null;
   if (run.build) { finishBuildRun(run); return; }
+  if (run.solo) { if (!quiet && run.bar >= 0) toast(soloScore(run)); return; }
   if (!quiet) {
     const playable = run.bars.reduce((n, b, k) => n + (b.kind !== 'hold' && k <= run.bar ? 1 : 0)
       + (b.second && (k < run.bar || (k === run.bar && run.half)) ? 1 : 0), 0);
@@ -1250,6 +1361,9 @@ function loadBuild() {
       const t = saved.tracks.find((x) => x.id === d.id);
       if (!t) saved.tracks.push(newTrack(d.part, d.inst, d.id));
       else if (!has(t) && t.part === d.part) { t.inst = d.inst; t.sound = null; }
+      // A written part (the solo) goes into its track, unless you already recorded your own.
+      const mine = saved.tracks.find((x) => x.id === d.id);
+      if (d.line && !has(mine)) mine.events = lineEvents(songPreset(), d.line);
     }
     const order = (t) => { const i = setup.findIndex((d) => d.id === t.id); return i < 0 ? setup.length : i; };
     saved.tracks.sort((a, b) => order(a) - order(b));
@@ -1260,7 +1374,7 @@ function loadBuild() {
     B.tracks = saved.tracks.map((t) => ({ ...newTrack(t.part, t.inst, t.id), ...t, events: t.part === 'voice' ? [] : (t.events || []) }));
     B.armedId = saved.armedId;
   } else {
-    B.tracks = (setup || DEFAULT_TRACKS).map((d) => newTrack(d.part, d.inst, d.id));
+    B.tracks = (setup || DEFAULT_TRACKS).map((d) => ({ ...newTrack(d.part, d.inst, d.id), events: d.line ? lineEvents(songPreset(), d.line) : [] }));
     B.armedId = B.tracks[0].id;
   }
   if (!B.tracks.some((t) => t.id === B.armedId)) B.armedId = B.tracks[0]?.id || null;
@@ -1275,7 +1389,7 @@ function armedTrack() { return B.tracks.find((t) => t.id === B.armedId) || null;
 
 /** What the fingers play right now: the armed track's part while the Build tab is open. */
 function liveMode() {
-  if (!B.active) return S.mode;
+  if (!B.active) return soloOn() ? 'notes' : S.mode;
   const t = armedTrack();
   if (!t) return S.mode;
   return { drums: 'drums', bass: 'bass', chords: 'chords', notes: 'notes', voice: S.mode }[t.part];
@@ -1635,7 +1749,7 @@ async function startBuildRun(kind) {
         renderLesson();
       }, time + k * q);
     }
-  }, '1m', tr.state === 'started' ? tr.nextSubdivision('1m') : 0);
+  }, '1m', nextStart(tr));
 
   // The drum beat you're holding plays on the sixteenth-note grid.
   if (track?.part === 'drums') {
@@ -1644,7 +1758,7 @@ async function startBuildRun(kind) {
       if (PA !== run || b.t0 == null || time < b.t0 - 0.002 || !B.liveDrum) return;
       const s = Math.round((time - b.t0) / (spb / 4)) % 16;
       kit.kit.step(B.liveDrum, s, time);
-    }, '16n', tr.state === 'started' ? tr.nextSubdivision('16n') : 0);
+    }, '16n', tr.state === 'started' ? nextGrid(tr, tr.PPQ / 4) : 0);
   }
   if (tr.state !== 'started') tr.start('+0.1');
   paintPlayAlongBtn();
@@ -2061,6 +2175,7 @@ speed.onSecond = () => {
 // ---------------------------------------------------------------- draw loop
 function frame() {
   if (document.hidden) { requestAnimationFrame(frame); return; }
+  if (PA?.solo) paintSolo();
   const tStart = performance.now();
   const r = tracker.latest;
   const playingDesc = sounding() ? current.desc : null;

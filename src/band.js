@@ -71,10 +71,11 @@ export class Band {
     const inst = INSTRUMENTS[id];
     if (!inst || this.leadId === id) return;
     await inst.load();
+    const voice = () => { const v = inst.createVoice(); v.release = 0.25; v.connect(this.room); return v; };
     this.lead?.dispose();
-    this.lead = inst.createVoice();
-    this.lead.release = 0.25;
-    this.lead.connect(this.room);
+    this.rhythm?.dispose();
+    this.lead = voice();
+    this.rhythm = voice(); // strums the chords while you play the solo
     this.leadId = id;
   }
 
@@ -86,6 +87,20 @@ export class Band {
       const f = Tone.Frequency(midi, 'midi').toNote();
       inst.triggerAttackRelease(f, ((len * q) / 4) * 0.95, time + (s * q) / 4, gain);
     }
+  }
+
+  /** One bar of rhythm guitar. hits: 16 entries from guitarHit (or null), one per sixteenth. */
+  strumBar(hits, time, q, gain = 0.5) {
+    if (!this.ready || !this.rhythm) return;
+    const name = (n) => Tone.Frequency(n, 'midi').toNote();
+    for (const n of this.ringing || []) this.rhythm.triggerRelease(name(n), time);
+    this.ringing = new Set();
+    hits.forEach((h, s) => h?.notes.forEach((n, i) => {
+      const t = time + (s * q) / 4 + (i * h.spread) / 1000;
+      if (this.ringing.has(n)) this.rhythm.triggerRelease(name(n), t);
+      this.rhythm.triggerAttack(name(n), t, Math.min(1, gain * h.gain * (h.gains?.[i] ?? 1)));
+      this.ringing.add(n);
+    }));
   }
 
   /** Low bass note (MIDI) for a chord: its bass or root, between A1 and G#2. */
@@ -164,5 +179,7 @@ export class Band {
     this.bass.triggerRelease();
     this.guide.triggerRelease();
     this.lead?.releaseAll();
+    this.rhythm?.releaseAll();
+    this.ringing = null;
   }
 }

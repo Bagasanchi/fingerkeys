@@ -36,6 +36,8 @@
           <div class="ls-box ls-next"><small>Next</small><b id="lsNextF"></b><span id="lsNextC"></span></div>
         </div>
 
+        <div class="solo-lane" id="soloLane" hidden aria-hidden="true"><div class="solo-run" id="soloRun"></div></div>
+
         <div class="hud" id="hud">
           <div class="hud-left">
             <div class="hud-row">
@@ -136,7 +138,16 @@
 
         <div class="playalong" id="playAlong" hidden>
           <h3 class="sub">Play along with a band</h3>
-          <p class="hint">Drums and bass play the song under you, so it sounds like the full track. After a count of 4, raise the fingers shown on the video. The band moves to the next chord by itself, so you just keep up.</p>
+          <p class="hint"><span id="bandIntro">Drums and bass play the song under you, so it sounds like the full track.</span> After a count of 4, raise the fingers shown on the video. The band moves to the next chord by itself, so you just keep up.</p>
+          <div class="field" id="soloField" hidden>
+            <label>You play</label>
+            <div class="seg" id="paPartSeg">
+              <button type="button" data-v="chords">Chords</button>
+              <button type="button" data-v="solo">Lead solo</button>
+            </div>
+            <p class="hint" id="soloHint" hidden>Play the guitar solo one note at a time. The notes slide in from the right: show the finger number when it reaches the line. You don’t need to change octave, the app does it for you. The solo repeats until you stop. It’s fast, so start with Half speed.</p>
+            <div id="soloGuideRow" hidden><label class="check"><input type="checkbox" id="soloGuideChk" /> Play the solo softly as a guide</label></div>
+          </div>
           <div class="field two">
             <div>
               <label for="startPartSel">Start from</label>
@@ -148,6 +159,7 @@
                 <option value="1">Full speed</option>
                 <option value="0.85">A bit slower</option>
                 <option value="0.7">Slow</option>
+                <option value="0.5">Half speed</option>
               </select>
             </div>
           </div>
