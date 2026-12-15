@@ -106,10 +106,17 @@ export function stepFromShape(up) {
  *   fist = quiet, 1 finger = play, 2 fingers = one octave up,
  *   3 fingers = one octave down, open hand = play.
  * mode 'one': the pick hand chooses and plays at once (no second hand needed).
+ * mode 'shape': the pick hand chooses and plays; the other hand changes the chord.
  */
 export function decideStep(pickStep, playCount, mode) {
   if (!pickStep || pickStep <= 0) return { step: 0, octave: 0 };
   if (mode === 'one') return { step: pickStep, octave: 0 };
+  if (mode === 'shape') {
+    // The pick hand plays by itself; the other hand changes the chord:
+    // 2 = first inversion, 3 = add the 7th, 4 = dominant 7, open hand = octave up.
+    const shape = playCount === 2 ? 'inv1' : playCount === 3 ? 'sev' : playCount === 4 ? 'dom7' : null;
+    return shape ? { step: pickStep, octave: 0, shape } : { step: pickStep, octave: playCount === 5 ? 1 : 0 };
+  }
   if (!playCount || playCount <= 0) return { step: 0, octave: 0 };
   const octave = playCount === 2 ? 1 : playCount === 3 ? -1 : 0;
   return { step: pickStep, octave };

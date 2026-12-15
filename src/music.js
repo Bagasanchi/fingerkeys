@@ -336,3 +336,55 @@ export function songBars(p, fromSection = 0) {
   }
   return { bars, loop: true };
 }
+
+// ---------------------------------------------------------------- right-hand chord shapes
+// With "Right hand shapes chords", the right hand's fingers change the chord the
+// left hand picks: 2 = first inversion, 3 = add the 7th, 4 = dominant 7.
+export const CHORD_SHAPES = {
+  inv1: { label: '1st', long: 'First inversion: the 3rd goes to the bottom' },
+  sev: { label: '7th', long: 'Adds the 7th, for a softer, jazzier chord' },
+  dom7: { label: 'Dom 7', long: 'Dominant 7: bluesy, pulls toward the next chord' },
+};
+
+const ROOT_RE = /^[A-G][#b]?/;
+
+/**
+ * A chord changed by a right-hand shape. `diatonic7` is the key's own 7th
+ * chord for this step (when the chord comes from the key), used for "sev".
+ */
+export function shapeChord(chord, shape, diatonic7 = null) {
+  if (!chord || !shape || !CHORD_SHAPES[shape]) return chord;
+  const root = (ROOT_RE.exec(chord.name) || [''])[0];
+  const flats = root.includes('b');
+  const base = chord.name.split('/')[0];
+  const third = chord.intervals.includes(3) && !chord.intervals.includes(4) ? 3 : 4;
+  if (shape === 'inv1') {
+    const second = [...chord.intervals].sort((a, b) => a - b)[1] ?? 4;
+    const thirdPc = (chord.rootPc + second) % 12;
+    return { ...chord, name: `${base}/${pcName(thirdPc, flats)}`, bassPc: thirdPc, inversion: 1, roman: chord.roman ? `${chord.roman}⁶` : '' };
+  }
+  if (shape === 'sev') {
+    if (diatonic7) return { ...diatonic7, bassPc: chord.bassPc ?? null };
+    if (chord.intervals.some((iv) => iv === 10 || iv === 11)) return chord;
+    const dim = chord.intervals.includes(6) && third === 3;
+    const add = dim ? 10 : third === 3 ? 10 : 11;
+    const suffix = dim ? 'm7b5' : third === 3 ? '7' : 'maj7';
+    const name = dim ? `${root}m7b5` : `${base}${suffix}`;
+    return { ...chord, name, intervals: [...chord.intervals, add], roman: chord.roman ? `${chord.roman}7` : '' };
+  }
+  // Dominant 7: major triad with a flat 7, on the same root.
+  const roman = chord.roman ? `${chord.roman.replace('°', '').toUpperCase()}7` : '';
+  return { ...chord, name: `${root}7`, intervals: [0, 4, 7, 10], bassPc: chord.bassPc ?? null, roman };
+}
+
+/** Move the lowest chord tone (not the bass) up an octave, for an inversion. */
+export function invertVoicing(notes, hasBass) {
+  const out = [...notes];
+  const start = hasBass ? 1 : 0;
+  if (out.length - start < 2) return out;
+  const low = out.splice(start, 1)[0];
+  let n = low + 12;
+  while (out.includes(n)) n += 12;
+  out.push(n);
+  return out.sort((a, b) => a - b);
+}

@@ -6,7 +6,7 @@ import { Stage, STEP_COLORS } from './stage.js';
 import { Recorder, Looper } from './recorder.js';
 import { Band } from './band.js';
 import {
-  KEY_ROOTS, SCALES, presetRows, sectionAt, songBars, noteForStep, diatonicChord, parseChord, voiceChord, usesFlats, pcName, pickNote, presetVoicing,
+  KEY_ROOTS, SCALES, presetRows, sectionAt, songBars, noteForStep, diatonicChord, parseChord, voiceChord, usesFlats, pcName, pickNote, presetVoicing, shapeChord, invertVoicing, CHORD_SHAPES,
 } from './music.js';
 import { ALL_PRESETS, SONGS, searchPresets } from './songs.js';
 import { BEATS, PARTS, DEFAULT_TRACKS, newTrack, snap16, stateAt, eventsIn, mergeTake, mergeVib, filledBars, TrackVoice } from './studio.js';
@@ -20,7 +20,7 @@ const defaults = {
   mode: 'notes', song: 'scale', custom: 'Am F C G', rootPc: 0, scaleId: 'major', octave: 4,
   bass: true, sevenths: false, strum: 0.15, hands: 'two', swap: false, instrument: 'piano', handVib: true, vibSense: 0.5, camId: '', camFlips: {}, lite: false, heightVol: false, tiltTone: true,
   sound: { ...DEFAULT_SOUND }, soundPreset: 'grand', recKind: 'video', voice: true, mic: 0.5, snap: true,
-  tempo: 80, click: false, chordStyle: 'hold', bandOn: true, bandVol: 0.6, practice: 1, buildGuide: true,
+  tempo: 80, click: false, chordStyle: 'hold', bandOn: true, bandVol: 0.6, practice: 1, buildGuide: true, guide: true,
 };
 let S = { ...defaults };
 try {
@@ -84,7 +84,7 @@ function chordForStep(step) {
   return diatonicChord(step, { rootPc: S.rootPc, scaleId: S.scaleId, sevenths: S.sevenths });
 }
 
-function describeStep(step, octShift = 0, modeOverride = null) {
+function describeStep(step, octShift = 0, modeOverride = null, shape = null) {
   if (!step) return null;
   const mode = modeOverride || liveMode();
   const flats = usesFlats(S.rootPc, SCALES[S.scaleId].family);
@@ -107,6 +107,24 @@ function describeStep(step, octShift = 0, modeOverride = null) {
       if (!chord) return null;
     } else {
       chord = diatonicChord(step, { rootPc: S.rootPc, scaleId: S.scaleId, sevenths: S.sevenths });
+    }
+    if (shape) {
+      const own7 = slots ? null : diatonicChord(step, { rootPc: S.rootPc, scaleId: S.scaleId, sevenths: true });
+      const plain = chord;
+      chord = shapeChord(chord, shape, own7);
+      let notes;
+      if (shape === 'inv1') {
+        // Same chord with its 3rd at the bottom: the song's own shape if it has one, turned over.
+        const own = presetVoicing(songPreset(), plain.name, S.octave + octShift);
+        notes = own ? invertVoicing(own, false) : invertVoicing(voiceChord({ ...plain, bassPc: null }, { octave: S.octave + octShift, bass: false }), false);
+        if (S.bass) {
+          let b = chord.bassPc;
+          while (b < notes[0] - 12) b += 12;
+          while (b >= notes[0]) b -= 12;
+          notes = [b, ...notes];
+        }
+      } else notes = voiceChord(chord, { octave: S.octave + octShift, bass: S.bass });
+      return { notes, label: chord.name, sub: chord.roman || CHORD_SHAPES[shape].label, color, shape };
     }
     return {
       notes: presetVoicing(songPreset(), chord.name, S.octave + octShift) || voiceChord(chord, { octave: S.octave + octShift, bass: S.bass }),
@@ -132,8 +150,8 @@ const sounding = () => current.notes.length > 0 || !!current.drum;
 
 function strumMs() { return liveMode() === 'chords' ? Math.round(S.strum * 120) : 0; }
 
-function setPlaying(step, octShift, gain) {
-  const key = step ? `${step}|${octShift}|${settingsVer}` : null;
+function setPlaying(step, octShift, gain, shape = null) {
+  const key = step ? `${step}|${octShift}|${shape || ''}|${settingsVer}` : null;
   if (key === current.key) return;
   stopPicking();
   if (current.notes.length) {
@@ -147,7 +165,7 @@ function setPlaying(step, octShift, gain) {
     renderPadStates();
     return;
   }
-  const d = describeStep(step, octShift);
+  const d = describeStep(step, octShift, null, shape);
   if (!d) {
     if (sounding()) buildCapture(null);
     current = { key, notes: [], step, desc: null };
@@ -256,12 +274,13 @@ let liveVib = { depth: 0, rate: 5.5 };
 let tiltSmooth = 0;
 tracker.onUpdate = (r) => {
   if (manual) return;
-  const { step, octave } = decideStep(r.pick, r.play, S.hands);
+  const { step, octave, shape } = decideStep(r.pick, r.play, S.hands);
   let gain = 1;
-  if (S.heightVol && r.playY != null) gain = Math.max(0.3, Math.min(1.15, 1.3 - r.playY * 1.1));
-  setPlaying(step, octave, gain);
+  const soundY = S.hands === 'two' ? r.playY : r.pickHand ? r.pickHand.y : null;
+  if (S.heightVol && soundY != null) gain = Math.max(0.3, Math.min(1.15, 1.3 - soundY * 1.1));
+  setPlaying(step, octave, gain, liveMode() === 'chords' ? shape : null);
 
-  const h = S.hands === 'one' ? r.pickHand : r.playHand;
+  const h = S.hands === 'two' ? r.playHand : r.pickHand;
   let t = 0;
   if (S.tiltTone && h) {
     const deg = h.roll;
@@ -270,7 +289,7 @@ tracker.onUpdate = (r) => {
     t = Math.max(-1, Math.min(1, adj / 40));
   }
   tiltSmooth += (t - tiltSmooth) * 0.25;
-  const wob = S.hands === 'one' ? r.pickWob : r.playWob;
+  const wob = S.hands === 'two' ? r.playWob : r.pickWob;
   const vd = S.handVib && wob ? wob.depth : 0;
   if (Math.abs(vd - (engine.handVib?.depth ?? 0)) > 0.02 || (vd > 0 && Math.abs(wob.rate - engine.handVib.rate) > 0.3)) engine.setHandVibrato(vd, wob ? wob.rate : 5.5);
   liveVib = { depth: vd, rate: wob ? wob.rate : 5.5 };
@@ -281,17 +300,22 @@ tracker.onUpdate = (r) => {
 // ---------------------------------------------------------------- pads under the stage
 const FINGER_LABELS = ['1 ☝️', '2 ✌️', '3', '4', '5 🖐️', '6 🤘', '7 🤟'];
 
+const FINGER_ICONS = ['☝️', '✌️', '<i>3</i>', '<i>4</i>', '🖐️', '🤘', '🤟'];
+
+// The left-hand guide on the video: one row per finger count, 7 at the top
+// like a scale going up. Rows can be pressed to play without a camera.
 function renderPads() {
-  lastPadKey = "";
+  lastPadKey = '';
   const wrap = $('#pads');
   wrap.innerHTML = '';
-  for (let step = 1; step <= 7; step++) {
+  for (let step = 7; step >= 1; step--) {
     const d = describeStep(step);
     const el = document.createElement('div');
     el.className = 'pad' + (d ? '' : ' empty');
     el.dataset.step = step;
     el.style.setProperty('--c', STEP_COLORS[step - 1]);
-    el.innerHTML = `<div class="fing">${FINGER_LABELS[step - 1]}</div><div class="nm">${d ? d.label : '–'}</div><div class="rn">${d ? d.sub : ''}</div>`;
+    el.title = `${step} finger${step > 1 ? 's' : ''}`;
+    el.innerHTML = `<span class="nm">${d ? d.label : '–'}</span><span class="rn">${d ? d.sub : ''}</span><span class="fing">${FINGER_ICONS[step - 1]}</span>`;
     if (d) {
       const down = (e) => {
         e.preventDefault();
@@ -311,24 +335,51 @@ function renderPads() {
   renderPadStates();
 }
 
+// The right-hand guide changes with how the right hand is used.
+const RIGHT_GUIDES = {
+  two: [[0, '✊', 'Quiet'], [1, '☝️', 'Play'], [2, '✌️', 'Octave up'], [3, '<i>3</i>', 'Octave down']],
+  shape: [[1, '☝️', 'Root'], [2, '✌️', CHORD_SHAPES.inv1.label], [3, '<i>3</i>', CHORD_SHAPES.sev.label], [4, '<i>4</i>', CHORD_SHAPES.dom7.label], [5, '🖐️', 'Octave up']],
+  one: [[0, '✊', 'Quiet'], [1, '☝️', 'Fingers pick and play']],
+};
+function renderRightGuide() {
+  lastPadKey = '';
+  const rows = RIGHT_GUIDES[S.hands] || RIGHT_GUIDES.two;
+  const chords = S.mode === 'chords';
+  $('#playGuide').innerHTML = rows.map(([g, icon, word]) => {
+    const off = S.hands === 'shape' && !chords && g >= 2 && g <= 4;
+    return `<span data-g="${g}" class="${off ? 'off' : ''}" title="${off ? 'Works in Chords mode' : ''}"><b>${icon}</b>${word}</span>`;
+  }).join('');
+  $('#rightTitle').textContent = S.hands === 'one' ? 'One hand' : S.swap ? 'Left hand' : 'Right hand';
+  $('#leftTitle').textContent = S.hands === 'one' ? 'Fingers' : S.swap ? 'Right hand' : 'Left hand';
+  $$('#handHudSeg button').forEach((b) => b.classList.toggle('on', b.dataset.v === S.hands));
+}
+
 let lastPadKey = '';
 function renderPadStates() {
   const picked = manual ? manual.step : tracker.latest.pick;
   const next = nextSongStep();
   const play = tracker.latest.play;
   // Only touch the page when something shown actually changed.
-  const key = `${current.step}|${sounding()}|${picked}|${next}|${play}|${camOn}`;
+  const key = `${current.step}|${sounding()}|${picked}|${next}|${play}|${camOn}|${current.desc?.label}`;
   if (key === lastPadKey) return;
   lastPadKey = key;
   $$('#pads .pad').forEach((el) => {
     const s = Number(el.dataset.step);
-    el.classList.toggle('on', current.step === s && sounding());
+    const on = current.step === s && sounding();
+    el.classList.toggle('on', on);
     el.classList.toggle('picked', picked === s);
     el.classList.toggle('next', next === s && current.step !== s);
+    // A right-hand shape renames the chord while it sounds (C becomes C/E or C7).
+    const nm = el.querySelector('.nm');
+    if (!nm.dataset.base) nm.dataset.base = nm.textContent;
+    const want = on && current.desc?.shape ? current.desc.label : nm.dataset.base;
+    if (nm.textContent !== want) nm.textContent = want;
   });
   $$('#playGuide span').forEach((el) => {
     const g = Number(el.dataset.g);
-    const on = play === g || (g === 1 && play >= 4);
+    let on;
+    if (S.hands === 'shape') on = g === 1 ? play != null && play <= 1 : play === g;
+    else on = play === g || (g === 1 && play >= 4);
     el.classList.toggle('on', camOn && on);
   });
 }
@@ -342,9 +393,10 @@ function hintText() {
   const next = nextSongStep();
   const nextTxt = next ? ` · next: <b>${FINGER_LABELS[next - 1].split(' ')[0]}</b> (${describeStep(next)?.label})${sectionText()}` : '';
   if (sounding()) {
-    return `Playing <b>${current.desc.label}</b>${nextTxt || (S.hands === 'two' && !manual ? ` · make a fist with your ${playSide} hand to stop` : '')}`;
+    const stopTxt = S.hands === 'two' ? ` · make a fist with your ${playSide} hand to stop` : S.hands === 'shape' && S.mode === 'chords' ? ` · ${playSide} hand: 2, 3 or 4 fingers change the chord` : '';
+    return `Playing <b>${current.desc.label}</b>${nextTxt || (!manual ? stopTxt : '')}`;
   }
-  if (!camOn) return `Hold keys <b>1–7</b> or press the pads below to play${nextTxt}`;
+  if (!camOn) return `Hold keys <b>1–7</b> or press the notes on the left to play${nextTxt}`;
   if (!modelReady) return 'Loading hand tracking…';
   const r = tracker.latest;
   const pickH = r.pickHand;
@@ -352,6 +404,9 @@ function hintText() {
   if (!pickH && !playH) return 'Hold your hands up so the camera can see them';
   if (S.hands === 'one') {
     if (!r.pick) return 'Raise 1 to 5 fingers to play';
+  } else if (S.hands === 'shape') {
+    if (!pickH) return `Raise fingers on your <b>${pickSide} hand</b> to play`;
+    if (!r.pick) return `Raise fingers on your ${pickSide} hand to play. Your ${playSide} hand changes the chord`;
   } else {
     if (pickH && !playH) return `Now raise <b>one finger</b> on your ${playSide} hand to play`;
     if (!pickH && playH) return `Raise fingers on your <b>${pickSide} hand</b> to choose what to play`;
@@ -522,10 +577,12 @@ function paintPlayPanel() {
   $('#bassChk').checked = S.bass;
   $('#seventhChk').checked = S.sevenths;
   $('#handHint').textContent = S.hands === 'two'
-    ? 'Like the video: one hand picks, the other starts and stops the sound.'
-    : 'Just one hand: raise fingers and it plays right away. Make a fist to stop. 🤘 and 🤟 still work.';
-  $('#playGuide').classList.toggle('single', S.hands === 'one');
-  $('#playGuide').hidden = S.hands === 'one';
+    ? 'Like the first video: one hand picks, the other starts and stops the sound.'
+    : S.hands === 'shape'
+      ? 'Like the second video: your left hand picks and plays by itself. In Chords mode your right hand changes the chord: 2 fingers turns it over (1st inversion), 3 adds the 7th, 4 makes it a dominant 7, and an open hand goes an octave up.'
+      : 'Just one hand: raise fingers and it plays right away. Make a fist to stop. 🤘 and 🤟 still work.';
+  renderRightGuide();
+  paintHud();
 }
 
 function keyLabel(p) { return `${pcName(p.key, usesFlats(p.key, SCALES[p.scale].family))} ${p.scale}`; }
@@ -651,6 +708,7 @@ function applySong(id) {
 
 let paintMode = () => {};
 let paintChordStyle = () => {};
+let paintHands = () => {};
 let paintRecKind = () => {};
 
 function buildPanel() {
@@ -664,7 +722,8 @@ function buildPanel() {
 
   paintMode = seg('#modeSeg', 'mode', musicChanged);
   paintChordStyle = seg('#chordStyleSeg', 'chordStyle', musicChanged);
-  seg('#handSeg', 'hands', () => { paintPlayPanel(); });
+  paintHands = seg('#handSeg', 'hands', () => { settingsVer++; save(); paintPlayPanel(); });
+  buildHud();
   paintRecKind = seg('#recKindSeg', 'recKind');
 
   const search = $('#songSearch');
@@ -726,7 +785,7 @@ function buildPanel() {
 
   const swap = $('#swapChk');
   swap.checked = S.swap;
-  swap.addEventListener('change', () => { S.swap = swap.checked; tracker.swap = S.swap; save(); });
+  swap.addEventListener('change', () => { S.swap = swap.checked; tracker.swap = S.swap; save(); renderRightGuide(); });
   const height = $('#heightChk');
   height.checked = S.heightVol;
   height.addEventListener('change', () => { S.heightVol = height.checked; save(); });
@@ -775,6 +834,72 @@ function buildPanel() {
 function shiftOctave(d) {
   S.octave = Math.max(1, Math.min(6, S.octave + d));
   musicChanged();
+}
+
+// ---------------------------------------------------------------- guide on the video
+// Key and sound pickers, the hand guides, octave, a level meter and a full view,
+// laid over the camera picture.
+function buildHud() {
+  const key = $('#hudKey');
+  key.innerHTML = KEY_ROOTS.map((k) => `<option value="${k.pc}">${k.name}</option>`).join('');
+  key.addEventListener('change', () => { S.rootPc = Number(key.value); musicChanged(); });
+  const inst = $('#hudInst');
+  inst.innerHTML = INST_OPTIONS();
+  inst.addEventListener('change', () => pickInstrument(inst.value));
+  $('#guideBtn').addEventListener('click', () => { S.guide = !S.guide; save(); paintHud(); });
+  $('#fullBtn').addEventListener('click', () => setFull(!document.body.classList.contains('full')));
+  $('#hudHelp').addEventListener('click', () => { $('#helpModal').hidden = false; });
+  $('#qualSeg').addEventListener('click', (e) => {
+    const b = e.target.closest('button');
+    if (!b || S.scaleId === b.dataset.v) return;
+    S.scaleId = b.dataset.v;
+    musicChanged();
+  });
+  $('#handHudSeg').addEventListener('click', (e) => {
+    const b = e.target.closest('button');
+    if (!b || S.hands === b.dataset.v) return;
+    S.hands = b.dataset.v;
+    settingsVer++;
+    save();
+    paintHands();
+    paintPlayPanel();
+    toast(S.hands === 'shape' ? 'Left hand plays, right hand shapes the chord' : 'Left hand picks, right hand plays');
+  });
+  $('#octSeg').addEventListener('click', (e) => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    S.octave = Number(b.dataset.o);
+    musicChanged();
+  });
+  $('#meter').innerHTML = '<i></i>'.repeat(8);
+}
+
+function paintHud() {
+  $('#hud').classList.toggle('noguide', !S.guide);
+  $('#guideBtn').textContent = S.guide ? 'Hide guide' : 'Show guide';
+  $('#hudKey').value = String(S.rootPc);
+  $('#hudInst').value = INSTRUMENTS[S.instrument] ? S.instrument : 'piano';
+  const slots = !!slotChords();
+  $('#hudKey').disabled = slots && S.mode === 'chords';
+  $('#hudKey').title = $('#hudKey').disabled ? 'This song sets its own chords' : 'Key';
+  $('#qualSeg').hidden = slots && S.mode === 'chords';
+  $$('#qualSeg button').forEach((b) => b.classList.toggle('on', b.dataset.v === S.scaleId));
+  $$('#octSeg button').forEach((b) => b.classList.toggle('on', Number(b.dataset.o) === S.octave));
+}
+
+function setFull(on) {
+  document.body.classList.toggle('full', on);
+  $('#fullBtn').textContent = on ? 'Exit full view' : 'Full view';
+}
+
+let meterLit = -1;
+function paintMeter(peak) {
+  // -48 dB and below shows nothing, 0 dB lights all 8 bars.
+  const db = peak > 0 ? 20 * Math.log10(peak) : -100;
+  const lit = Math.max(0, Math.min(8, Math.round((db + 48) / 6)));
+  if (lit === meterLit) return;
+  meterLit = lit;
+  $$('#meter i').forEach((el, i) => el.classList.toggle('on', 7 - i < lit));
 }
 
 // ---------------------------------------------------------------- record & loop
@@ -1612,6 +1737,8 @@ window.addEventListener('keydown', (e) => {
     setPlaying(n, manual.oct, 1);
     return;
   }
+  if (e.key === 'f' || e.key === 'F') setFull(!document.body.classList.contains('full'));
+  if (e.key === 'Escape' && document.body.classList.contains('full')) setFull(false);
   if (e.key === 'ArrowUp') { e.preventDefault(); shiftOctave(1); }
   if (e.key === 'ArrowDown') { e.preventDefault(); shiftOctave(-1); }
   if (e.key === 'c' || e.key === 'C') {
@@ -1653,6 +1780,7 @@ async function pickInstrument(id, quiet) {
   const inst = INSTRUMENTS[id] || INSTRUMENTS.piano;
   S.instrument = inst.id;
   $('#instSel').value = inst.id;
+  $('#hudInst').value = inst.id;
   $('#instHint').textContent = inst.hint;
   Object.assign(S.sound, instrumentSound(inst.id));
   S.soundPreset = null;
@@ -1870,8 +1998,10 @@ function frame() {
   const pickedDesc = !playingDesc && r.pick ? describeStep(r.pick) : null;
   const shown = playingDesc || pickedDesc;
   const wave = engine.ready ? engine.waveform.getValue() : null;
-  let loud = false;
-  if (wave) for (let i = 0; i < wave.length; i += 16) if (Math.abs(wave[i]) > 0.002) { loud = true; break; }
+  let peak = 0;
+  if (wave) for (let i = 0; i < wave.length; i += 8) { const a = Math.abs(wave[i]); if (a > peak) peak = a; }
+  const loud = peak > 0.002;
+  paintMeter(peak);
   const label = playingDesc ? playingDesc.label : '';
   const color = shown ? shown.color : STEP_COLORS[0];
   const loopState = looper.state;
@@ -1879,7 +2009,7 @@ function frame() {
   // unchanged picture 60 times a second kept weak laptops busy and made the
   // whole page feel slow.
   const vt = camOn ? tracker.video.currentTime : -1;
-  const sig = `${label}|${color}|${loopState}|${recorder.recording}|${S.swap}|${camOn}|${stage.box.width}x${stage.box.height}`;
+  const sig = `${label}|${color}|${loopState}|${recorder.recording}|${S.swap}|${S.hands}|${camOn}|${stage.box.width}x${stage.box.height}`;
   const fading = Math.abs(stage.fade - (label ? 1 : 0)) > 0.01;
   const changed = sig !== frame.sig || vt !== frame.vt || r !== frame.drawnR || loud || frame.loud
     || fading || recorder.recording || loopState === 'playing' || loopState === 'recording';
@@ -1896,6 +2026,8 @@ function frame() {
       rec: recorder.recording,
       recTime: recorder.recording ? performance.now() - recorder.startedAt : 0,
       swap: S.swap,
+      handMode: S.hands,
+      chordsMode: S.mode === 'chords',
     });
     stage.draw();
     frame.sig = sig; frame.vt = vt; frame.drawnR = r; frame.loud = loud; frame.lastDraw = tStart;

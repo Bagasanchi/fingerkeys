@@ -63,3 +63,13 @@ test('steady filter ignores one-frame flicker', () => {
   assert.equal(s.push(null, 200), 3); // brief loss is remembered
   assert.equal(s.push(null, 600), null);
 });
+
+test('right hand shapes the chord', () => {
+  assert.deepEqual(decideStep(3, null, 'shape'), { step: 3, octave: 0 });
+  assert.deepEqual(decideStep(3, 1, 'shape'), { step: 3, octave: 0 });
+  assert.deepEqual(decideStep(3, 2, 'shape'), { step: 3, octave: 0, shape: 'inv1' });
+  assert.deepEqual(decideStep(3, 3, 'shape'), { step: 3, octave: 0, shape: 'sev' });
+  assert.deepEqual(decideStep(3, 4, 'shape'), { step: 3, octave: 0, shape: 'dom7' });
+  assert.deepEqual(decideStep(3, 5, 'shape'), { step: 3, octave: 1 });
+  assert.deepEqual(decideStep(0, 2, 'shape'), { step: 0, octave: 0 });
+});

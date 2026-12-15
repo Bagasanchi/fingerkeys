@@ -194,7 +194,54 @@ const morin = {
   createVoice() { return new MorinKhuurVoice(); },
 };
 
-export const INSTRUMENT_LIST = [piano, ...GM.map(sampledInstrument), morin];
+// ---- Warm synth (a synth model) ---------------------------------------------------
+// A soft, round synth for chords: two slightly detuned triangle waves per note,
+// a gentle low-pass that opens a little as each note starts, and a slow chorus.
+class WarmSynthVoice {
+  constructor() {
+    this.output = new Tone.Gain(0.9);
+    this.chorus = new Tone.Chorus({ frequency: 0.6, delayTime: 4, depth: 0.35, wet: 0.35 }).start();
+    this.filter = new Tone.Filter({ type: 'lowpass', frequency: 1800, Q: 0.7, rolloff: -24 });
+    this.warm = new Tone.Filter({ type: 'peaking', frequency: 220, Q: 0.9, gain: 3 });
+    Tone.connectSeries(this.filter, this.warm, this.chorus, this.output);
+    this.synth = new Tone.PolySynth(Tone.Synth, {
+      oscillator: { type: 'fattriangle', count: 2, spread: 18 },
+      envelope: { attack: 0.03, decay: 0.6, sustain: 0.55, release: 1.2 },
+    });
+    this.synth.maxPolyphony = 16;
+    this.synth.volume.value = -8;
+    this.synth.connect(this.filter);
+    this.loaded = true;
+    this._attack = 0.03;
+  }
+  connect(node) { this.output.connect(node); return this; }
+  set attack(v) { this._attack = v; this.synth.set({ envelope: { attack: Math.max(0.01, v) } }); }
+  get attack() { return this._attack; }
+  set release(v) { this.synth.set({ envelope: { release: Math.max(0.2, v * 1.2) } }); }
+  triggerAttack(note, time, vel = 0.8) {
+    const t = time ?? Tone.now();
+    this.synth.triggerAttack(note, t, vel);
+    // A small "wah" as the note starts, then it settles.
+    this.filter.frequency.cancelScheduledValues(t);
+    this.filter.frequency.setTargetAtTime(2600, t, 0.02);
+    this.filter.frequency.setTargetAtTime(1600, t + 0.08, 0.35);
+  }
+  triggerRelease(note, time) { this.synth.triggerRelease(note, time ?? Tone.now()); }
+  releaseAll(time) { this.synth.releaseAll(time ?? Tone.now()); }
+  dispose() {
+    [this.synth, this.filter, this.warm, this.chorus, this.output].forEach((n) => n.dispose());
+  }
+}
+
+const warmSynth = {
+  id: 'warmsynth', name: 'Warm synth', family: 'Voices & synths',
+  hint: 'A soft, round synth for chords, made here from synths, not recordings. Lovely with the right hand shaping 7th chords.',
+  defaults: { attack: 0.05, ring: 0.55, drive: 0, vibrato: 0 },
+  async load() {},
+  createVoice() { return new WarmSynthVoice(); },
+};
+
+export const INSTRUMENT_LIST = [piano, ...GM.map(sampledInstrument), warmSynth, morin];
 export const INSTRUMENTS = Object.fromEntries(INSTRUMENT_LIST.map((i) => [i.id, i]));
 export const FAMILIES = [...new Set(INSTRUMENT_LIST.map((i) => i.family))];
 

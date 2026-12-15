@@ -118,3 +118,18 @@ test('picking pattern starts low and stays in the chord', async () => {
   assert.equal(pickNote([60, 64], 3), 64);
   assert.equal(pickNote([], 0), null);
 });
+
+test('right-hand chord shapes', async () => {
+  const { shapeChord, invertVoicing } = await import('../src/music.js');
+  const c = diatonicChord(1, { rootPc: 0, scaleId: 'major' });
+  assert.equal(shapeChord(c, 'inv1').name, 'C/E');
+  assert.equal(shapeChord(c, 'inv1').bassPc, 4);
+  assert.equal(shapeChord(c, 'sev', diatonicChord(1, { rootPc: 0, scaleId: 'major', sevenths: true })).name, 'Cmaj7');
+  assert.equal(shapeChord(c, 'dom7').name, 'C7');
+  assert.equal(shapeChord(c, 'dom7').roman, 'I7');
+  assert.equal(shapeChord(parseChord('Em'), 'sev').name, 'Em7');
+  assert.equal(shapeChord(parseChord('F#m'), 'dom7').name, 'F#7');
+  assert.equal(shapeChord(parseChord('Bb'), 'inv1').name, 'Bb/D');
+  assert.equal(shapeChord(c, null), c);
+  assert.deepEqual(invertVoicing([48, 55, 60, 64], true), [48, 60, 64, 67]);
+});
