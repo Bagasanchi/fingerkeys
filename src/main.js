@@ -15,7 +15,7 @@ const $$ = (s) => [...document.querySelectorAll(s)];
 const SAVE_KEY = 'fingerkeys:v1';
 const defaults = {
   mode: 'notes', song: 'scale', custom: 'Am F C G', rootPc: 0, scaleId: 'major', octave: 4,
-  bass: true, sevenths: false, strum: 0.15, hands: 'two', swap: false, heightVol: false, tiltTone: true,
+  bass: true, sevenths: false, strum: 0.15, hands: 'two', swap: false, camId: '', camFlips: {}, lite: false, heightVol: false, tiltTone: true,
   sound: { ...DEFAULT_SOUND }, soundPreset: 'grand', recKind: 'video', voice: true, mic: 0.5, snap: true,
   tempo: 80, click: false, bandOn: true, bandVol: 0.6, practice: 1,
 };
@@ -36,6 +36,8 @@ const canvas = $('#canvas');
 const stage = new Stage(canvas, video);
 const tracker = new HandTracker(video);
 tracker.swap = S.swap;
+tracker.lite = S.lite;
+stage.lite = S.lite;
 const recorder = new Recorder(engine, canvas);
 const looper = new Looper(engine);
 const band = new Band(engine);
@@ -184,6 +186,7 @@ tracker.onUpdate = (r) => {
 const FINGER_LABELS = ['1 ☝️', '2 ✌️', '3', '4', '5 🖐️', '6 🤘', '7 🤟'];
 
 function renderPads() {
+  lastPadKey = "";
   const wrap = $('#pads');
   wrap.innerHTML = '';
   for (let step = 1; step <= 7; step++) {
@@ -212,16 +215,21 @@ function renderPads() {
   renderPadStates();
 }
 
+let lastPadKey = '';
 function renderPadStates() {
   const picked = manual ? manual.step : tracker.latest.pick;
   const next = nextSongStep();
+  const play = tracker.latest.play;
+  // Only touch the page when something shown actually changed.
+  const key = `${current.step}|${current.notes.length > 0}|${picked}|${next}|${play}|${camOn}`;
+  if (key === lastPadKey) return;
+  lastPadKey = key;
   $$('#pads .pad').forEach((el) => {
     const s = Number(el.dataset.step);
     el.classList.toggle('on', current.step === s && current.notes.length > 0);
     el.classList.toggle('picked', picked === s);
     el.classList.toggle('next', next === s && current.step !== s);
   });
-  const play = tracker.latest.play;
   $$('#playGuide span').forEach((el) => {
     const g = Number(el.dataset.g);
     const on = play === g || (g === 1 && play >= 4);
@@ -522,6 +530,24 @@ function buildPanel() {
   $('#octUp').addEventListener('click', () => shiftOctave(1));
   $('#bassChk').addEventListener('change', (e) => { S.bass = e.target.checked; musicChanged(); });
   $('#seventhChk').addEventListener('change', (e) => { S.sevenths = e.target.checked; musicChanged(); });
+
+  $('#camSel').addEventListener('change', (e) => switchCamera(e.target.value));
+  $('#flipChk').addEventListener('change', (e) => {
+    const key = camKey();
+    if (key) S.camFlips[key] = e.target.checked;
+    applyFlip();
+    save();
+  });
+  const lite = $('#liteChk');
+  lite.checked = S.lite;
+  lite.addEventListener('change', () => {
+    S.lite = lite.checked;
+    tracker.lite = S.lite;
+    stage.lite = S.lite;
+    save();
+    if (camOn) switchCamera(tracker.cameraId);
+  });
+  navigator.mediaDevices?.addEventListener?.('devicechange', () => { if (camOn) refreshCameras(); });
 
   const swap = $('#swapChk');
   swap.checked = S.swap;
@@ -874,9 +900,12 @@ $('#startBtn').addEventListener('click', async () => {
   started = true;
   const enginePromise = ensureEngine();
   try {
-    await tracker.startCamera();
+    S.camId = await tracker.startCamera(S.camId);
+    save();
     camOn = true;
     stage.state.camOn = true;
+    applyFlip();
+    refreshCameras();
   } catch (e) {
     console.warn(e);
     err.hidden = false;
@@ -911,6 +940,54 @@ $('#noCamBtn').addEventListener('click', async () => {
   try { await ensureEngine(); } catch (e) { console.error(e); toast('The piano sounds didn’t load. Check your connection and reload.'); }
 });
 
+// ---------------------------------------------------------------- camera picker
+let cameras = [];
+function camKey() {
+  const cam = cameras.find((c) => c.deviceId === tracker.cameraId);
+  return cam ? cam.label || cam.deviceId : '';
+}
+function camName(c, i) {
+  return (c.label || `Camera ${i + 1}`).replace(/\s*\([0-9a-f]{4}:[0-9a-f]{4}\)\s*$/i, '');
+}
+function applyFlip() {
+  const key = camKey();
+  const flip = !!(key && S.camFlips[key]);
+  tracker.flip = flip;
+  stage.state.flip = flip;
+  $('#flipChk').checked = flip;
+}
+async function refreshCameras() {
+  try { cameras = await HandTracker.listCameras(); } catch { cameras = []; }
+  const sel = $('#camSel');
+  const cur = tracker.cameraId;
+  sel.innerHTML = '';
+  cameras.forEach((c, i) => {
+    const o = document.createElement('option');
+    o.value = c.deviceId;
+    o.textContent = camName(c, i);
+    sel.append(o);
+  });
+  sel.value = cur;
+  $('#camField').hidden = !camOn || cameras.length === 0;
+  applyFlip();
+}
+async function switchCamera(id) {
+  const sel = $('#camSel');
+  sel.disabled = true;
+  try {
+    S.camId = await tracker.startCamera(id);
+    save();
+    const now = cameras.find((c) => c.deviceId === S.camId);
+    if (id && S.camId !== id) toast('That camera didn’t start, so I went back to the usual one. Is its app open?');
+    else if (now) toast(`Camera: ${camName(now, cameras.indexOf(now))}`);
+  } catch (e) {
+    console.warn(e);
+    toast('That camera didn’t start. Close other apps that use it and try again.');
+  }
+  sel.disabled = false;
+  refreshCameras();
+}
+
 // ---------------------------------------------------------------- help, share, toast
 $('#helpBtn').addEventListener('click', () => { $('#helpModal').hidden = false; });
 $('#helpClose').addEventListener('click', () => { $('#helpModal').hidden = true; });
@@ -934,6 +1011,7 @@ function toast(msg) {
 
 // ---------------------------------------------------------------- draw loop
 function frame() {
+  if (document.hidden) { requestAnimationFrame(frame); return; }
   const r = tracker.latest;
   const playingDesc = current.notes.length ? current.desc : null;
   const pickedDesc = !playingDesc && r.pick ? describeStep(r.pick) : null;

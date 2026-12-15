@@ -9,11 +9,15 @@ export class HandTracker {
     this.landmarker = null;
     this.running = false;
     this.swap = false; // true = right hand picks notes (for left-handed players)
+    this.flip = false; // true = the camera already sends a mirrored picture (some phone-webcam apps do)
     this.pick = new Steady(3);
     this.play = new Steady(3);
     this.latest = { hands: [], pick: null, play: null, playY: null };
     this.lastVideoTime = -1;
     this.onUpdate = () => {};
+    this.lite = false; // performance mode: smaller picture, fewer checks per second
+    this.cost = 12; // running average of how long one hand check takes, in ms
+    this.lastRun = 0;
   }
 
   async loadModel() {
@@ -34,16 +38,45 @@ export class HandTracker {
     }
   }
 
-  async startCamera() {
-    const stream = await navigator.mediaDevices.getUserMedia({
-      video: { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 } },
-      audio: false,
-    });
+  // Every camera the browser can see. Names only show once camera access is allowed.
+  static async listCameras() {
+    if (!navigator.mediaDevices?.enumerateDevices) return [];
+    const all = await navigator.mediaDevices.enumerateDevices();
+    return all.filter((d) => d.kind === 'videoinput');
+  }
+
+  // Start (or switch to) a camera. deviceId '' means the browser's default front camera.
+  async startCamera(deviceId = '') {
+    // Hand tracking doesn't need HD. A smaller picture is much lighter on the laptop.
+    const size = this.lite
+      ? { width: { ideal: 640 }, height: { ideal: 360 }, frameRate: { ideal: 30, max: 30 } }
+      : { width: { ideal: 960 }, height: { ideal: 540 }, frameRate: { ideal: 30, max: 30 } };
+    let stream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({
+        video: deviceId ? { deviceId: { exact: deviceId }, ...size } : { facingMode: 'user', ...size },
+        audio: false,
+      });
+    } catch (e) {
+      // The saved camera is gone (e.g. the phone app is closed): fall back to the default one.
+      if (!deviceId || e.name === 'NotAllowedError') throw e;
+      stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', ...size }, audio: false });
+    }
+    const old = this.stream;
     this.video.srcObject = stream;
     this.video.muted = true;
     this.video.playsInline = true;
     await this.video.play();
     this.stream = stream;
+    if (old && old !== stream) old.getTracks().forEach((t) => t.stop());
+    this.lastVideoTime = -1;
+    this.pick = new Steady(3);
+    this.play = new Steady(3);
+    return stream.getVideoTracks()[0]?.getSettings().deviceId || '';
+  }
+
+  get cameraId() {
+    return this.stream?.getVideoTracks()[0]?.getSettings().deviceId || '';
   }
 
   start() {
@@ -65,8 +98,12 @@ export class HandTracker {
   tick() {
     const v = this.video;
     if (!this.landmarker || v.readyState < 2 || v.currentTime === this.lastVideoTime) return;
-    this.lastVideoTime = v.currentTime;
     const now = performance.now();
+    // If one check takes long, leave a gap after it so the page, sound and drawing keep up.
+    const minGap = Math.max(this.lite ? 45 : 0, this.cost * (this.lite ? 1.5 : 1.1));
+    if (now - this.lastRun < minGap) return;
+    this.lastVideoTime = v.currentTime;
+    this.lastRun = now;
     let res;
     try {
       res = this.landmarker.detectForVideo(v, now);
@@ -74,10 +111,15 @@ export class HandTracker {
       console.warn(e);
       return;
     }
+    this.cost += (performance.now() - now - this.cost) * 0.1;
     const aspect = (v.videoWidth || 16) / (v.videoHeight || 9);
-    const hands = (res.landmarks || []).map((lm, i) => {
+    const flip = this.flip;
+    const hands = (res.landmarks || []).map((raw, i) => {
+      // Work in "raw camera" coordinates throughout. A mirrored camera gets un-mirrored here.
+      const lm = flip ? raw.map((p) => ({ ...p, x: 1 - p.x })) : raw;
       const world = res.worldLandmarks?.[i] || lm;
-      const label = res.handednesses?.[i]?.[0]?.categoryName; // assumes a mirrored image
+      let label = res.handednesses?.[i]?.[0]?.categoryName; // assumes a mirrored image
+      if (flip) label = label === 'Left' ? 'Right' : label === 'Right' ? 'Left' : label;
       const up = raisedFingers(world);
       return {
         lm,

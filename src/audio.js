@@ -76,7 +76,7 @@ export class SoundEngine {
     this.comp = new Tone.Compressor({ threshold: -18, ratio: 3, attack: 0.01, release: 0.2 });
     this.limiter = new Tone.Limiter(-1);
     this.master = new Tone.Volume(-3);
-    this.waveform = new Tone.Waveform(1024);
+    this.waveform = new Tone.Waveform(512);
     this.meter = new Tone.Meter({ smoothing: 0.85 });
 
     Tone.connectSeries(this.warmthNode, this.chorus, this.filter, this.eq, this.delay, this.reverb, this.comp, this.limiter, this.master);

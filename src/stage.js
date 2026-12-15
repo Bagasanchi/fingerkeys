@@ -15,11 +15,19 @@ export class Stage {
     this.ctx = canvas.getContext('2d');
     this.state = { label: '', sub: '', color: STEP_COLORS[0], hands: [], wave: null, camOn: false, level: -Infinity, loop: null, rec: false, recTime: 0 };
     this.fade = 0;
+    this.lite = false; // performance mode: fewer pixels, simpler drawing
+    // Measure the canvas only when its size changes, not every frame (that forces a page layout).
+    this.box = { width: canvas.clientWidth || 1, height: canvas.clientHeight || 1 };
+    if (window.ResizeObserver) {
+      new ResizeObserver(([e]) => { this.box = { width: e.contentRect.width, height: e.contentRect.height }; }).observe(canvas);
+    } else {
+      window.addEventListener('resize', () => { this.box = { width: canvas.clientWidth, height: canvas.clientHeight }; });
+    }
   }
 
   resize() {
-    const r = this.canvas.getBoundingClientRect();
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const r = this.box;
+    const dpr = Math.min(window.devicePixelRatio || 1, this.lite ? 1 : 1.5);
     const w = Math.round(r.width * dpr);
     const h = Math.round(r.height * dpr);
     if (this.canvas.width !== w || this.canvas.height !== h) {
@@ -55,14 +63,18 @@ export class Stage {
 
     if (s.camOn && this.video.readyState >= 2) {
       ctx.save();
-      ctx.translate(W, 0);
-      ctx.scale(-1, 1);
-      ctx.filter = 'saturate(0.85) brightness(0.92)';
-      ctx.drawImage(this.video, W - this.cover.cx - cw, this.cover.cy, cw, ch);
+      if (s.flip) {
+        // The camera already sends a mirrored picture, so show it as it comes.
+        ctx.drawImage(this.video, this.cover.cx, this.cover.cy, cw, ch);
+      } else {
+        ctx.translate(W, 0);
+        ctx.scale(-1, 1);
+        ctx.drawImage(this.video, W - this.cover.cx - cw, this.cover.cy, cw, ch);
+      }
       ctx.restore();
-      ctx.filter = 'none';
+      // Dim the picture a little with a gradient (canvas filters are very slow on some laptops).
       const g = ctx.createLinearGradient(0, H * 0.55, 0, H);
-      g.addColorStop(0, 'rgba(0,0,0,0)');
+      g.addColorStop(0, 'rgba(0,0,0,0.08)');
       g.addColorStop(1, 'rgba(0,0,0,0.55)');
       ctx.fillStyle = g;
       ctx.fillRect(0, 0, W, H);
@@ -127,27 +139,34 @@ export class Stage {
     const gap = label ? labelW / 2 + 26 * dpr : 0;
     if (s.wave) {
       const n = s.wave.length;
-      ctx.lineWidth = 2 * dpr;
       ctx.strokeStyle = s.color;
-      ctx.shadowColor = s.color;
-      ctx.shadowBlur = 10 * dpr;
+      ctx.lineJoin = 'round';
       const amp = H * 0.11;
+      const stepI = this.lite ? 4 : 2;
+      const t0 = performance.now() / 900;
+      const path = new Path2D();
       const drawSide = (from, to) => {
-        ctx.beginPath();
         let started = false;
-        for (let i = 0; i < n; i++) {
+        for (let i = 0; i < n; i += stepI) {
           const x = (i / (n - 1)) * W;
           if (x < from || x > to) continue;
           // Taper near the label gap and the edges.
           const edge = Math.min(1, x / (W * 0.08), (W - x) / (W * 0.08));
-          const y = baseY + s.wave[i] * amp * edge + Math.sin(i / 30 + performance.now() / 900) * 3 * dpr;
-          if (!started) { ctx.moveTo(x, y); started = true; } else ctx.lineTo(x, y);
+          const y = baseY + s.wave[i] * amp * edge + Math.sin(i / 30 + t0) * 3 * dpr;
+          if (!started) { path.moveTo(x, y); started = true; } else path.lineTo(x, y);
         }
-        ctx.stroke();
       };
       drawSide(0, W / 2 - gap);
       drawSide(W / 2 + gap, W);
-      ctx.shadowBlur = 0;
+      // A soft glow from a wide faint line (much cheaper than shadowBlur).
+      if (!this.lite) {
+        ctx.globalAlpha = 0.18;
+        ctx.lineWidth = 9 * dpr;
+        ctx.stroke(path);
+        ctx.globalAlpha = 1;
+      }
+      ctx.lineWidth = 2 * dpr;
+      ctx.stroke(path);
     }
     if (label) {
       ctx.globalAlpha = this.fade;
