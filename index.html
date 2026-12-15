@@ -30,6 +30,11 @@
         <video id="video" playsinline muted></video>
         <canvas id="canvas"></canvas>
         <div class="hint-pill" id="hintPill" hidden></div>
+        <div class="lesson" id="lesson" hidden>
+          <div class="ls-box ls-now"><small id="lsNowLabel">Now</small><b id="lsNowF"></b><span id="lsNowC"></span></div>
+          <div class="ls-mid"><div class="ls-beats" id="lsBeats"><i></i><i></i><i></i><i></i></div><div class="ls-part" id="lsPart"></div></div>
+          <div class="ls-box ls-next"><small>Next</small><b id="lsNextF"></b><span id="lsNextC"></span></div>
+        </div>
 
         <div class="start" id="startScreen">
           <div class="start-card">
@@ -90,6 +95,31 @@
           <p class="hint warn" id="customErr" hidden></p>
           <div class="progression" id="progression" hidden></div>
           <p class="hint source" id="songSource" hidden></p>
+        </div>
+
+        <div class="playalong" id="playAlong" hidden>
+          <h3 class="sub">Play along with a band</h3>
+          <p class="hint">Drums and bass play the song under you, so it sounds like the full track. After a count of 4, raise the fingers shown on the video. The band moves to the next chord by itself, so you just keep up.</p>
+          <div class="field two">
+            <div>
+              <label for="startPartSel">Start from</label>
+              <select id="startPartSel"></select>
+            </div>
+            <div>
+              <label for="speedSel">Practice speed</label>
+              <select id="speedSel">
+                <option value="1">Full speed</option>
+                <option value="0.85">A bit slower</option>
+                <option value="0.7">Slow</option>
+              </select>
+            </div>
+          </div>
+          <button type="button" class="primary pa-btn" id="playAlongBtn">Play along</button>
+          <div class="field">
+            <label class="check"><input type="checkbox" id="bandChk" /> Band plays (drums and bass)</label>
+            <p class="hint">Turn it off to practise with just a click and the guide.</p>
+          </div>
+          <div class="field slider" data-k="bandVol"></div>
         </div>
 
         <div class="field two">

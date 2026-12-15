@@ -176,3 +176,24 @@ button.chip { color: inherit; cursor: pointer; }
   .help-grid { grid-template-columns: 1fr; }
   .panel-foot { display: none; }
 }
+
+/* play along */
+.playalong { margin: 6px 0 16px; padding: 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel-2); }
+.playalong .sub { margin-top: 0; }
+.pa-btn { width: 100%; margin: 4px 0 10px; }
+.pa-btn.on { background: var(--panel); color: var(--text, #eee); border: 1px solid var(--accent); }
+.lesson { position: absolute; left: 50%; top: 14px; transform: translateX(-50%); display: flex; align-items: center; gap: 14px;
+  background: rgba(12, 11, 10, .82); border: 1px solid var(--line); border-radius: 14px; padding: 10px 14px; z-index: 3; pointer-events: none; }
+.ls-box { display: grid; justify-items: center; min-width: 74px; }
+.ls-box small { font: 600 10.5px var(--mono); text-transform: uppercase; letter-spacing: .08em; color: var(--faint); }
+.ls-box b { font-size: 30px; line-height: 1.15; }
+.ls-box span { font: 700 18px var(--mono); }
+.ls-now b, .ls-now span { color: var(--ok); }
+.ls-next { opacity: .7; }
+.ls-next b { font-size: 22px; }
+.ls-next span { font-size: 14px; }
+.ls-mid { display: grid; justify-items: center; gap: 6px; }
+.ls-beats { display: flex; gap: 6px; }
+.ls-beats i { width: 10px; height: 10px; border-radius: 50%; background: var(--line); }
+.ls-beats i.on { background: var(--accent); }
+.ls-part { font: 600 11px var(--mono); color: var(--faint); white-space: nowrap; }

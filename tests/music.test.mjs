@@ -50,3 +50,18 @@ test('f u full song: 40 bars, sections line up', async () => {
   assert.equal(sectionAt(fu, 38).section.name, 'Ending');
   assert.equal(sectionAt(fu, 39), null);
 });
+
+test('f u play-along bars: 40 bars, ends on A, can start from a part', async () => {
+  const { SONG_PRESETS, songBars } = await import('../src/music.js');
+  const fu = SONG_PRESETS.find((p) => p.id === 'fu');
+  const { bars, loop } = songBars(fu);
+  assert.equal(loop, false);
+  assert.equal(bars.length, 40);
+  assert.equal(bars[38].kind, 'last');
+  assert.equal(bars[38].step, 3);
+  assert.equal(bars[39].kind, 'hold');
+  assert.equal(bars[7].fill, true);
+  const fromEnd = songBars(fu, 4).bars;
+  assert.equal(fromEnd.length, 8);
+  assert.equal(fromEnd[0].chip, 32);
+});

@@ -3,8 +3,9 @@ import { HandTracker } from './hands.js';
 import { decideStep } from './fingers.js';
 import { Stage, STEP_COLORS } from './stage.js';
 import { Recorder, Looper } from './recorder.js';
+import { Band } from './band.js';
 import {
-  KEY_ROOTS, SCALES, SONG_PRESETS, presetRows, sectionAt, noteForStep, diatonicChord, parseChord, voiceChord, usesFlats, pcName,
+  KEY_ROOTS, SCALES, SONG_PRESETS, presetRows, sectionAt, songBars, noteForStep, diatonicChord, parseChord, voiceChord, usesFlats, pcName,
 } from './music.js';
 
 const $ = (s) => document.querySelector(s);
@@ -16,7 +17,7 @@ const defaults = {
   mode: 'notes', song: 'scale', custom: 'Am F C G', rootPc: 0, scaleId: 'major', octave: 4,
   bass: true, sevenths: false, strum: 0.15, hands: 'two', swap: false, heightVol: false, tiltTone: true,
   sound: { ...DEFAULT_SOUND }, soundPreset: 'grand', recKind: 'video', voice: true, mic: 0.5, snap: true,
-  tempo: 80, click: false,
+  tempo: 80, click: false, bandOn: true, bandVol: 0.6, practice: 1,
 };
 let S = { ...defaults };
 try {
@@ -37,6 +38,9 @@ const tracker = new HandTracker(video);
 tracker.swap = S.swap;
 const recorder = new Recorder(engine, canvas);
 const looper = new Looper(engine);
+const band = new Band(engine);
+band.volume = S.bandVol;
+band.on = S.bandOn;
 
 let started = false;
 let camOn = false;
@@ -95,6 +99,7 @@ function describeStep(step, octShift = 0) {
 // ---------------------------------------------------------------- playing
 let current = { key: null, notes: [], step: 0, desc: null };
 let songPos = 0;
+let PA = null; // play along with the band: { bars, loop, bar, beat, tick, id, hits }
 let manual = null; // { step, oct } from keyboard or pads
 
 function strumMs() { return S.mode === 'chords' ? Math.round(S.strum * 120) : 0; }
@@ -133,6 +138,7 @@ function songFlow() {
 }
 
 function advanceSong(step) {
+  if (PA) { if (PA.bar >= 0 && PA.bars[PA.bar]?.step === step) PA.hits.add(PA.bar); return; }
   const flat = songFlow();
   if (!flat) return;
   if (flat[songPos % flat.length] === step) {
@@ -225,7 +231,7 @@ function renderPadStates() {
 
 // ---------------------------------------------------------------- hint above the stage
 function hintText() {
-  if (!started) return '';
+  if (!started || PA) return '';
   if (loadingMsg) return loadingMsg;
   const pickSide = S.swap ? 'right' : 'left';
   const playSide = S.swap ? 'left' : 'right';
@@ -292,6 +298,7 @@ const SLIDERS = {
   warmth: { label: 'Grit', ends: ['Clean', 'Fuzzy'], hint: 'Adds a fuzzy, worn edge. A little goes a long way.', sound: true },
   body: { label: 'Low end', ends: ['Thin', 'Full and deep'], hint: 'Turns the bass part of the sound down or up.', sound: true },
   mic: { label: 'Voice level', ends: ['Quieter', 'Louder'], hint: 'How loud your voice is in the recording, compared with the piano.', get: () => S.mic, set: (v) => { S.mic = v; recorder.setMicLevel(v * 2); } },
+  bandVol: { label: 'Band volume', ends: ['Quiet', 'Loud'], hint: 'How loud the drums and bass are, compared with your piano.', get: () => S.bandVol, set: (v) => { S.bandVol = v; band.setVolume(v); } },
   tempo: { label: 'Speed', ends: ['Slow', 'Fast'], hint: 'Beats per minute. For the f u preset it’s set to 65.', min: 40, max: 160, step: 1, fmt: (v) => `${v} BPM`, get: () => S.tempo, set: (v) => { S.tempo = v; engine.setTempo(v); } },
 };
 
@@ -383,6 +390,7 @@ function paintPlayPanel() {
   $('#customChords').hidden = p.id !== 'custom';
   $('#songSource').hidden = !p.source;
   $('#songSource').textContent = p.source || '';
+  paintPlayAlong();
   $('#seventhField').hidden = !!slotChords();
   if (p.id === 'custom') {
     const { bad } = customChords();
@@ -449,6 +457,7 @@ function renderProgression() {
 }
 
 function applySong(id) {
+  stopPlayAlong(true);
   S.song = id;
   songPos = 0;
   const p = songPreset();
@@ -502,6 +511,13 @@ function buildPanel() {
     renderProgression();
     lastHint = null;
   });
+  $('#playAlongBtn').addEventListener('click', () => { if (PA) stopPlayAlong(false); else startPlayAlong(); });
+  $('#speedSel').addEventListener('change', (e) => {
+    S.practice = Number(e.target.value);
+    save();
+    if (PA) Tone.getTransport().bpm.value = S.tempo * S.practice;
+  });
+  $('#bandChk').addEventListener('change', (e) => { S.bandOn = e.target.checked; band.setOn(S.bandOn); save(); });
   $('#octDown').addEventListener('click', () => shiftOctave(-1));
   $('#octUp').addEventListener('click', () => shiftOctave(1));
   $('#bassChk').addEventListener('change', (e) => { S.bass = e.target.checked; musicChanged(); });
@@ -639,6 +655,163 @@ function updateClick() {
   }
 }
 
+// ---------------------------------------------------------------- play along with the band
+// PA (play-along state) is declared near the top, with songPos.
+
+function playAlongAvailable() {
+  const p = songPreset();
+  return S.mode === 'chords' && !!p.slots && !!presetRows(p);
+}
+
+function paintPlayAlong() {
+  const box = $('#playAlong');
+  const ok = playAlongAvailable();
+  box.hidden = !ok;
+  if (!ok) { stopPlayAlong(true); return; }
+  const p = songPreset();
+  const sel = $('#startPartSel');
+  const parts = p.sections
+    ? p.sections.map((sec, k) => `<option value="${k}">${sec.name} (${sec.time})</option>`)
+    : ['<option value="0">The beginning</option>'];
+  const keep = sel.value;
+  sel.innerHTML = parts.join('');
+  if ([...sel.options].some((o) => o.value === keep)) sel.value = keep;
+  sel.disabled = !p.sections;
+  $('#speedSel').value = String(S.practice);
+  $('#bandChk').checked = S.bandOn;
+  paintPlayAlongBtn();
+}
+
+function paintPlayAlongBtn() {
+  const btn = $('#playAlongBtn');
+  btn.textContent = PA ? 'Stop' : 'Play along';
+  btn.classList.toggle('on', !!PA);
+}
+
+function lessonLabel(step) {
+  const d = describeStep(step);
+  return { f: FINGER_LABELS[step - 1].split(' ').pop(), name: d?.label || '' };
+}
+
+function barOfSection(i) {
+  const sec = PA.bars[i].section;
+  let n = 1;
+  for (let j = i - 1; j >= 0 && PA.bars[j].section === sec; j--) n++;
+  return n;
+}
+
+function renderLesson() {
+  const el = $('#lesson');
+  if (!PA) { el.hidden = true; return; }
+  el.hidden = false;
+  $$('#lsBeats i').forEach((b, k) => b.classList.toggle('on', k <= PA.beat));
+  const p = songPreset();
+  if (PA.bar < 0) {
+    // counting in
+    const first = PA.bars[0];
+    const nx = lessonLabel(first.step);
+    $('#lsNowLabel').textContent = 'Get ready';
+    $('#lsNowF').textContent = PA.beat >= 0 ? String(4 - PA.beat) : '4';
+    $('#lsNowC').textContent = '';
+    $('#lsNextF').textContent = nx.f;
+    $('#lsNextC').textContent = nx.name;
+    $('#lsPart').textContent = p.sections ? p.sections[first.section].name : 'Starting';
+    return;
+  }
+  const bar = PA.bars[PA.bar];
+  const now = lessonLabel(bar.step);
+  $('#lsNowLabel').textContent = bar.kind === 'hold' ? 'Keep holding' : 'Now';
+  $('#lsNowF').textContent = now.f;
+  $('#lsNowC').textContent = now.name;
+  let nextBar = PA.bars[PA.bar + 1] || (PA.loop ? PA.bars[0] : null);
+  if (nextBar && nextBar.kind === 'hold') nextBar = null;
+  if (bar.kind === 'last' || bar.kind === 'hold') nextBar = null;
+  if (nextBar) {
+    const nx = lessonLabel(nextBar.step);
+    $('#lsNextF').textContent = nx.f;
+    $('#lsNextC').textContent = nx.name;
+  } else {
+    $('#lsNextF').textContent = '■';
+    $('#lsNextC').textContent = 'end';
+  }
+  $('#lsPart').textContent = p.sections
+    ? `${p.sections[bar.section].name} · bar ${barOfSection(PA.bar)}`
+    : `bar ${PA.bar + 1}`;
+}
+
+async function startPlayAlong() {
+  if (!started) { toast('Turn on the camera first, or choose “No camera”, then press Play along.'); return; }
+  await Tone.start();
+  if (!engine.ready) { try { await ensureEngine(); } catch { return; } }
+  band.init();
+  if (looper.state === 'playing') looper.stopPlaying();
+  const p = songPreset();
+  const from = p.sections ? Number($('#startPartSel').value || 0) : 0;
+  const { bars, loop } = songBars(p, from);
+  if (!bars.length) return;
+  const tr = Tone.getTransport();
+  tr.bpm.value = S.tempo * S.practice;
+  const run = { bars, loop, bar: -1, beat: -1, tick: 0, hits: new Set(), id: null };
+  PA = run;
+  const q = () => Tone.Time('4n').toSeconds();
+  const draw = (fn, time) => Tone.getDraw().schedule(() => { if (PA === run) fn(); }, time);
+  run.id = tr.scheduleRepeat((time) => {
+    if (PA !== run) return;
+    const i = run.tick++;
+    if (i === 0) {
+      // Count-in: four clicks before the band starts.
+      for (let k = 0; k < 4; k++) {
+        engine.tick(time + k * q(), k === 0);
+        draw(() => { run.beat = k; renderLesson(); }, time + k * q());
+      }
+      return;
+    }
+    let b = i - 1;
+    if (b >= run.bars.length) {
+      if (!run.loop) { draw(() => stopPlayAlong(false), time); return; }
+      b %= run.bars.length;
+    }
+    const bar = run.bars[b];
+    const chord = slotChords()?.[bar.step - 1];
+    if (band.on) band.playBar(time, chord, { kind: bar.kind, fill: bar.fill });
+    for (let k = 0; k < 4; k++) {
+      if (!band.on) engine.tick(time + k * q(), k === 0);
+      draw(() => {
+        if (k === 0) {
+          run.bar = b;
+          songPos = bar.chip;
+          if (current.step === bar.step && current.notes.length) run.hits.add(b);
+          renderProgression();
+          renderPadStates();
+        }
+        run.beat = k;
+        renderLesson();
+      }, time + k * q());
+    }
+  }, '1m', tr.state === 'started' ? tr.nextSubdivision('1m') : 0);
+  if (tr.state !== 'started') tr.start('+0.1');
+  paintPlayAlongBtn();
+  renderLesson();
+}
+
+function stopPlayAlong(quiet) {
+  if (!PA) return;
+  const run = PA;
+  PA = null;
+  const tr = Tone.getTransport();
+  if (run.id != null) tr.clear(run.id);
+  tr.bpm.value = S.tempo;
+  band.stop();
+  paintPlayAlongBtn();
+  renderLesson();
+  renderPadStates();
+  lastHint = null;
+  if (!quiet) {
+    const playable = run.bars.filter((b, k) => b.kind !== 'hold' && k <= run.bar).length;
+    if (playable) toast(`You played ${Math.min(run.hits.size, playable)} of ${playable} chords on time`);
+  }
+}
+
 // ---------------------------------------------------------------- keyboard
 const heldKeys = new Set();
 window.addEventListener('keydown', (e) => {
@@ -685,6 +858,7 @@ async function ensureEngine() {
   loadingMsg = 'Loading piano sounds…';
   await pianoPromise;
   await engine.init();
+  band.init();
   engine.setTempo(S.tempo);
   loadingMsg = '';
   updateClick();

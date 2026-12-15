@@ -230,3 +230,36 @@ export function sectionAt(p, pos) {
   }
   return null;
 }
+
+/**
+ * The song as a list of bars for playing along with the band.
+ * Each bar: { step, chip, section, kind: 'groove' | 'last' | 'hold', fill }.
+ * `chip` is the position in presetRows(p).flat() (what the progression chips show).
+ * Songs with sections play once from `fromSection`; plain progressions loop.
+ */
+export function songBars(p, fromSection = 0) {
+  const bars = [];
+  if (p.sections) {
+    let chip = 0;
+    p.sections.forEach((sec, k) => {
+      const flat = sec.rows.flat();
+      const isLastSec = k === p.sections.length - 1;
+      const start = bars.length;
+      flat.forEach((step, j) => {
+        const isLastChord = isLastSec && j === flat.length - 1;
+        if (k >= fromSection) bars.push({ step, chip, section: k, kind: isLastChord ? 'last' : 'groove', fill: false });
+        chip++;
+      });
+      const extra = (sec.bars ?? flat.length) - flat.length;
+      if (k >= fromSection) {
+        for (let x = 0; x < extra; x++) bars.push({ step: flat.at(-1), chip: chip - 1, section: k, kind: 'hold', fill: false });
+        if (!isLastSec && bars.length > start) bars[bars.length - 1].fill = true;
+      }
+    });
+    return { bars, loop: false };
+  }
+  const rows = presetRows(p);
+  if (!rows) return { bars, loop: true };
+  rows.flat().forEach((step, chip) => bars.push({ step, chip, section: null, kind: 'groove', fill: false }));
+  return { bars, loop: true };
+}
