@@ -103,7 +103,9 @@ export class Stage {
       }
       // Tag above the hand.
       const top = pts.reduce((m, p) => (p.y < m.y ? p : m), pts[0]);
-      const tag = isPick ? `${hand.count} · picks note` : isPlay ? (hand.count > 0 ? (hand.count === 2 ? 'plays high row' : 'playing') : 'fist = quiet') : `${hand.count}`;
+      const pickNum = hand.shapeStep || hand.count;
+      const playWord = hand.count === 0 ? 'fist = quiet' : hand.count === 2 ? 'octave up' : hand.count === 3 ? 'octave down' : 'playing';
+      const tag = isPick ? (pickNum ? `${pickNum} · picks` : 'picks') : isPlay ? playWord : `${hand.count}`;
       ctx.font = `600 ${13 * dpr}px Inter, system-ui, sans-serif`;
       const tw = ctx.measureText(tag).width + 16 * dpr;
       const tx = Math.min(Math.max(top.x - tw / 2, 8 * dpr), W - tw - 8 * dpr);
