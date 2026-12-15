@@ -403,6 +403,7 @@ function paintPlayPanel() {
   $('#playGuide').hidden = S.hands === 'one';
 }
 
+let lastSectionShown = -1;
 function renderProgression() {
   const p = songPreset();
   const box = $('#progression');
@@ -430,6 +431,11 @@ function renderProgression() {
         ${sec.hold ? `<p class="hint">${sec.hold}</p>` : ''}
       </div>`;
     }).join('') + `<button type="button" class="ghost small" id="songRestart">Back to the start</button>`;
+    // Keep the part you're in visible while you play through the song.
+    if (cur && cur.index !== lastSectionShown) {
+      lastSectionShown = cur.index;
+      box.querySelector('.prog-sec.on')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    }
   } else {
     box.innerHTML = rows.map(rowHtml).join('');
   }
