@@ -178,6 +178,7 @@ export const SONG_PRESETS = [
     title: 'f u – mxrningstar (full song)',
     key: 11, scale: 'minor', tempo: 65, mode: 'chords', sound: 'nightdrive',
     slots: ['Bm', 'F#m7', 'A', 'G', 'Em'],
+    estimate: 'estimate',
     // The whole song: 10 rounds of four chords, one chord per bar (40 bars, about 2:28 at 65 BPM).
     // Odd rounds end on G, even rounds on Em, and the last round stops on A.
     sections: [
@@ -188,7 +189,7 @@ export const SONG_PRESETS = [
       { name: 'Ending', time: '1:58', bars: 8, rows: [[1, 2, 3, 4], [1, 2, 3]], hold: 'Let the last A ring out to finish.' },
     ],
     help: 'The whole song, start to end: one chord per bar at a slow 65 BPM. Each part is 8 bars. The green chip is the chord to play next. Tap any chip to jump there.',
-    source: 'Chords and bar counts from Chordify’s auto-detected chart, which matches the song’s 2:29 length. The chart has no section names, so the parts are just 8-bar blocks with rough start times. Check by ear against the song.',
+    source: 'Estimate: chords and bar counts from Chordify’s auto-detected chart, which matches the song’s 2:29 length. The chart has no section names, so the parts are just 8-bar blocks with rough start times. Check by ear against the song.',
   },
   {
     id: 'pop4',
@@ -236,6 +237,8 @@ export function sectionAt(p, pos) {
  * Each bar: { step, chip, section, kind: 'groove' | 'last' | 'hold', fill }.
  * `chip` is the position in presetRows(p).flat() (what the progression chips show).
  * Songs with sections play once from `fromSection`; plain progressions loop.
+ * A progression can give `barsEach` (how many bars each chord lasts, in halves).
+ * A bar that changes chord halfway has `second: { step, chip }`.
  */
 export function songBars(p, fromSection = 0) {
   const bars = [];
@@ -260,6 +263,12 @@ export function songBars(p, fromSection = 0) {
   }
   const rows = presetRows(p);
   if (!rows) return { bars, loop: true };
-  rows.flat().forEach((step, chip) => bars.push({ step, chip, section: null, kind: 'groove', fill: false }));
+  const halves = rows.flat().flatMap((step, chip) => Array(Math.round((p.barsEach?.flat()[chip] ?? 1) * 2)).fill({ step, chip }));
+  for (let i = 0; i < halves.length; i += 2) {
+    const [a, b] = [halves[i], halves[i + 1]];
+    const bar = { ...a, section: null, kind: 'groove', fill: false };
+    if (b && b.chip !== a.chip) bar.second = b;
+    bars.push(bar);
+  }
   return { bars, loop: true };
 }

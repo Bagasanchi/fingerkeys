@@ -5,8 +5,9 @@ import { Stage, STEP_COLORS } from './stage.js';
 import { Recorder, Looper } from './recorder.js';
 import { Band } from './band.js';
 import {
-  KEY_ROOTS, SCALES, SONG_PRESETS, presetRows, sectionAt, songBars, noteForStep, diatonicChord, parseChord, voiceChord, usesFlats, pcName,
+  KEY_ROOTS, SCALES, presetRows, sectionAt, songBars, noteForStep, diatonicChord, parseChord, voiceChord, usesFlats, pcName,
 } from './music.js';
+import { ALL_PRESETS, SONGS, searchPresets } from './songs.js';
 
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
@@ -56,7 +57,8 @@ const pianoPromise = INSTRUMENTS.piano.load();
 pianoPromise.catch(() => {});
 
 // ---------------------------------------------------------------- what each step plays
-function songPreset() { return SONG_PRESETS.find((p) => p.id === S.song) || SONG_PRESETS[0]; }
+const presetById = new Map(ALL_PRESETS.map((p) => [p.id, p]));
+function songPreset() { return presetById.get(S.song) || ALL_PRESETS[0]; }
 
 function customChords() {
   const words = S.custom.split(/[\s,|]+/).filter(Boolean).slice(0, 7);
@@ -140,7 +142,7 @@ function songFlow() {
 }
 
 function advanceSong(step) {
-  if (PA) { if (PA.bar >= 0 && PA.bars[PA.bar]?.step === step) PA.hits.add(PA.bar); return; }
+  if (PA) { if (playAlongNow()?.step === step) PA.hits.add(playAlongSlot()); return; }
   const flat = songFlow();
   if (!flat) return;
   if (flat[songPos % flat.length] === step) {
@@ -307,7 +309,7 @@ const SLIDERS = {
   body: { label: 'Low end', ends: ['Thin', 'Full and deep'], hint: 'Turns the bass part of the sound down or up.', sound: true },
   mic: { label: 'Voice level', ends: ['Quieter', 'Louder'], hint: 'How loud your voice is in the recording, compared with the piano.', get: () => S.mic, set: (v) => { S.mic = v; recorder.setMicLevel(v * 2); } },
   bandVol: { label: 'Band volume', ends: ['Quiet', 'Loud'], hint: 'How loud the drums and bass are, compared with your piano.', get: () => S.bandVol, set: (v) => { S.bandVol = v; band.setVolume(v); } },
-  tempo: { label: 'Speed', ends: ['Slow', 'Fast'], hint: 'Beats per minute. For the f u preset it’s set to 65.', min: 40, max: 160, step: 1, fmt: (v) => `${v} BPM`, get: () => S.tempo, set: (v) => { S.tempo = v; engine.setTempo(v); } },
+  tempo: { label: 'Speed', ends: ['Slow', 'Fast'], hint: 'Beats per minute. Picking a song sets this for you.', min: 40, max: 160, step: 1, fmt: (v) => `${v} BPM`, get: () => S.tempo, set: (v) => { S.tempo = v; engine.setTempo(v); } },
 };
 
 const sliderPainters = [];
@@ -408,7 +410,12 @@ function paintPlayPanel() {
   if (chords && slotChords() && SCALES[S.scaleId] && p.id === 'custom') { /* key only matters for notes mode here */ }
   $('#keySel').value = String(S.rootPc);
   $('#scaleSel').value = S.scaleId;
-  $('#songSel').value = S.song;
+  $('#songNow').textContent = p.title;
+  $$('#songList button').forEach((b) => {
+    const on = b.dataset.id === p.id;
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-pressed', on);
+  });
   $('#octVal').textContent = S.octave;
   $('#bassChk').checked = S.bass;
   $('#seventhChk').checked = S.sevenths;
@@ -417,6 +424,37 @@ function paintPlayPanel() {
     : 'Just one hand: raise fingers and it plays right away. Make a fist to stop. 🤘 and 🤟 still work.';
   $('#playGuide').classList.toggle('single', S.hands === 'one');
   $('#playGuide').hidden = S.hands === 'one';
+}
+
+function keyLabel(p) { return `${pcName(p.key, usesFlats(p.key, SCALES[p.scale].family))} ${p.scale}`; }
+
+function renderSongList() {
+  const q = $('#songSearch').value.trim();
+  const found = searchPresets(q);
+  $('#songCount').textContent = !q ? `${SONGS.length} songs. Latin or Cyrillic spelling both work.`
+    : found.length ? `${found.length} found` : 'No match. Try fewer letters or the artist’s name.';
+  const list = $('#songList');
+  list.hidden = !found.length;
+  list.replaceChildren(...found.map((p) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.dataset.id = p.id;
+    b.classList.toggle('on', p.id === songPreset().id);
+    b.setAttribute('aria-pressed', p.id === songPreset().id);
+    const title = document.createElement('b');
+    title.textContent = p.name || p.title;
+    const info = document.createElement('span');
+    info.textContent = [p.artist, p.key != null && keyLabel(p), p.tempo && `${p.tempo} BPM`].filter(Boolean).join(' · ');
+    b.append(title, info);
+    if (p.estimate) {
+      const tag = document.createElement('i');
+      tag.className = p.estimate;
+      tag.textContent = p.estimate === 'rough' ? 'rough estimate' : 'estimate';
+      b.append(tag);
+    }
+    return b;
+  }));
+  list.scrollTop = 0;
 }
 
 let lastSectionShown = -1;
@@ -473,7 +511,7 @@ function applySong(id) {
   if (p.key != null) {
     S.rootPc = p.key;
     S.scaleId = p.scale;
-    changes.push(`${pcName(p.key, usesFlats(p.key, SCALES[p.scale].family))} ${p.scale}`);
+    changes.push(keyLabel(p));
   }
   if (p.mode) { S.mode = p.mode; changes.push(p.mode); }
   if (p.tempo) { S.tempo = p.tempo; engine.setTempo(p.tempo); changes.push(`${p.tempo} BPM`); sliderPainters.forEach((f) => f()); }
@@ -498,9 +536,18 @@ function buildPanel() {
   seg('#handSeg', 'hands', () => { paintPlayPanel(); });
   paintRecKind = seg('#recKindSeg', 'recKind');
 
-  const songSel = $('#songSel');
-  songSel.innerHTML = SONG_PRESETS.map((p) => `<option value="${p.id}">${p.title}</option>`).join('');
-  songSel.addEventListener('change', () => applySong(songSel.value));
+  const search = $('#songSearch');
+  search.addEventListener('input', renderSongList);
+  search.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' || !search.value.trim()) return;
+    const first = $('#songList button');
+    if (first) applySong(first.dataset.id);
+  });
+  $('#songList').addEventListener('click', (e) => {
+    const b = e.target.closest('button');
+    if (b) applySong(b.dataset.id);
+  });
+  renderSongList();
   const custom = $('#customChords');
   custom.value = S.custom;
   custom.addEventListener('input', () => { S.custom = custom.value; musicChanged(); });
@@ -684,9 +731,16 @@ function updateClick() {
 // ---------------------------------------------------------------- play along with the band
 // PA (play-along state) is declared near the top, with songPos.
 
+/** The chord due right now; the second one after a mid-bar change. */
+function playAlongNow() {
+  const bar = PA.bars[PA.bar];
+  return (PA.half && bar?.second) || bar;
+}
+function playAlongSlot() { return PA.bar + (PA.half ? 0.5 : 0); }
+
 function playAlongAvailable() {
   const p = songPreset();
-  return S.mode === 'chords' && !!p.slots && !!presetRows(p);
+  return S.mode === 'chords' && !!p.slots && !!presetRows(p) && p.meter !== 3; // the band only plays 4 beats a bar
 }
 
 function paintPlayAlong() {
@@ -745,11 +799,11 @@ function renderLesson() {
     return;
   }
   const bar = PA.bars[PA.bar];
-  const now = lessonLabel(bar.step);
+  const now = lessonLabel(playAlongNow().step);
   $('#lsNowLabel').textContent = bar.kind === 'hold' ? 'Keep holding' : 'Now';
   $('#lsNowF').textContent = now.f;
   $('#lsNowC').textContent = now.name;
-  let nextBar = PA.bars[PA.bar + 1] || (PA.loop ? PA.bars[0] : null);
+  let nextBar = (!PA.half && bar.second) || PA.bars[PA.bar + 1] || (PA.loop ? PA.bars[0] : null);
   if (nextBar && nextBar.kind === 'hold') nextBar = null;
   if (bar.kind === 'last' || bar.kind === 'hold') nextBar = null;
   if (nextBar) {
@@ -777,7 +831,7 @@ async function startPlayAlong() {
   if (!bars.length) return;
   const tr = Tone.getTransport();
   tr.bpm.value = S.tempo * S.practice;
-  const run = { bars, loop, bar: -1, beat: -1, tick: 0, hits: new Set(), id: null };
+  const run = { bars, loop, bar: -1, half: false, beat: -1, tick: 0, hits: new Set(), id: null };
   PA = run;
   const q = () => Tone.Time('4n').toSeconds();
   const draw = (fn, time) => Tone.getDraw().schedule(() => { if (PA === run) fn(); }, time);
@@ -799,14 +853,17 @@ async function startPlayAlong() {
     }
     const bar = run.bars[b];
     const chord = slotChords()?.[bar.step - 1];
-    if (band.on) band.playBar(time, chord, { kind: bar.kind, fill: bar.fill });
+    const second = bar.second && slotChords()?.[bar.second.step - 1];
+    if (band.on) band.playBar(time, chord, { kind: bar.kind, fill: bar.fill, second });
     for (let k = 0; k < 4; k++) {
       if (!band.on) engine.tick(time + k * q(), k === 0);
       draw(() => {
-        if (k === 0) {
+        if (k === 0 || (k === 2 && bar.second)) {
           run.bar = b;
-          songPos = bar.chip;
-          if (current.step === bar.step && current.notes.length) run.hits.add(b);
+          run.half = k === 2;
+          const now = playAlongNow();
+          songPos = now.chip;
+          if (current.step === now.step && current.notes.length) run.hits.add(playAlongSlot());
           renderProgression();
           renderPadStates();
         }
@@ -833,7 +890,8 @@ function stopPlayAlong(quiet) {
   renderPadStates();
   lastHint = null;
   if (!quiet) {
-    const playable = run.bars.filter((b, k) => b.kind !== 'hold' && k <= run.bar).length;
+    const playable = run.bars.reduce((n, b, k) => n + (b.kind !== 'hold' && k <= run.bar ? 1 : 0)
+      + (b.second && (k < run.bar || (k === run.bar && run.half)) ? 1 : 0), 0);
     if (playable) toast(`You played ${Math.min(run.hits.size, playable)} of ${playable} chords on time`);
   }
 }
@@ -841,7 +899,7 @@ function stopPlayAlong(quiet) {
 // ---------------------------------------------------------------- keyboard
 const heldKeys = new Set();
 window.addEventListener('keydown', (e) => {
-  if (e.target.matches('input[type=text], select') || e.metaKey || e.ctrlKey || e.altKey) return;
+  if (e.target.matches('input[type=text], input[type=search], select') || e.metaKey || e.ctrlKey || e.altKey) return;
   const n = Number(e.code.replace('Digit', '').replace('Numpad', ''));
   if (n >= 1 && n <= 7 && /Digit|Numpad/.test(e.code)) {
     e.preventDefault();

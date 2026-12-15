@@ -20,7 +20,7 @@ Runs entirely in the browser. The camera picture never leaves your device.
 | three fingers | play an octave lower |
 
 - **Notes or chords:** single notes for melodies, chords for backing your singing (press `C` to switch).
-- **Song presets:** pick a song and the fingers map to its chords, with a "next" hint.
+- **Song presets:** search 181 mostly Mongolian songs (Latin or Cyrillic spelling) and the fingers map to the song's chords, with a "next" hint. Keys, speeds and chords are software estimates from the recordings, and shaky ones are marked "rough estimate".
 - **Sound:** presets plus plain-language sliders (brightness, room, let notes ring, echo, shimmer, grit, low end).
 - **Wrist tilt:** lean the playing hand left for a darker tone, right for brighter.
 - **Record:** save a video (screen + sound) or sound only, with your voice from the microphone.
@@ -35,7 +35,7 @@ npm run dev
 npm test
 ```
 
-`npm run build` copies the MediaPipe hand-tracking engine and the piano samples from `node_modules` into `public/` and builds to `dist/`. Instruments live in `src/audio.js` (`INSTRUMENTS`), so more can be added next to the piano.
+`npm run build` copies the MediaPipe hand-tracking engine and the piano samples from `node_modules` into `public/` and builds to `dist/`. Instruments live in `src/audio.js` (`INSTRUMENTS`), so more can be added next to the piano. Songs live in `src/song-data.js`, one line each: title, artist, key, speed and chords.
 
 ## Credits
 

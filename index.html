@@ -97,8 +97,11 @@
         </div>
 
         <div class="field">
-          <label for="songSel">Song or chord set</label>
-          <select id="songSel"></select>
+          <label for="songSearch">Song or chord set</label>
+          <p class="song-now" id="songNow"></p>
+          <input id="songSearch" type="search" placeholder="Search by song or artist" autocomplete="off" spellcheck="false" aria-controls="songList" />
+          <p class="hint" id="songCount" role="status"></p>
+          <div class="song-list" id="songList" role="group" aria-label="Songs and chord sets"></div>
           <p class="hint" id="songHint"></p>
           <input id="customChords" type="text" placeholder="e.g. Am F C G" hidden autocomplete="off" spellcheck="false" />
           <p class="hint warn" id="customErr" hidden></p>
@@ -306,7 +309,7 @@
         </div>
         <div>
           <h4>Singing a song</h4>
-          <p>Pick the song in "Song or chord set". The pads show which finger plays which chord, and the hint tells you what comes next.</p>
+          <p>Search for the song in "Song or chord set" and pick it. Songs marked "estimate" were worked out by software, so check them by ear. The pads show which finger plays which chord, and the hint tells you what comes next.</p>
         </div>
         <div>
           <h4>Without a camera</h4>

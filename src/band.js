@@ -68,8 +68,9 @@ export class Band {
   /**
    * Plays one 4/4 bar starting at `time`.
    * kind: 'groove' (normal), 'last' (one hit, let it ring), 'hold' (silent bar).
+   * second: the chord for beats 3 and 4, if it changes halfway.
    */
-  playBar(time, chord, { kind = 'groove', fill = false } = {}) {
+  playBar(time, chord, { kind = 'groove', fill = false, second = null } = {}) {
     if (!this.ready || !chord) return;
     const q = Tone.Time('4n').toSeconds();
     const e = q / 2;
@@ -104,6 +105,11 @@ export class Band {
     // Bass follows the chord: root, a short push, then fifth and octave.
     this.bass.triggerAttackRelease(root, q * 1.4, time, 0.95);
     this.bass.triggerAttackRelease(root, s * 1.5, time + q + e, 0.6);
+    if (second) {
+      this.bass.triggerAttackRelease(Tone.Frequency(Band.bassMidi(second), 'midi'), q * 1.4, time + 2 * q, 0.9);
+      this.bass.triggerAttackRelease(Tone.Frequency(Band.bassMidi(second) + 12, 'midi'), e * 0.9, time + 3 * q + e, 0.55);
+      return;
+    }
     this.bass.triggerAttackRelease(fifth, e * 1.6, time + 2 * q + e, 0.7);
     this.bass.triggerAttackRelease(octave, e * 0.9, time + 3 * q + e, 0.55);
   }
