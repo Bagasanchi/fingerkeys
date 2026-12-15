@@ -1,31 +1,7 @@
 // Sound engine: instruments plug into one shared effects chain.
 import * as Tone from 'tone';
 
-// ---- Instruments -----------------------------------------------------------
-// Each instrument loads once and can make any number of independent "voices"
-// (one for live playing, one for the loop) that share the same samples.
-
-const PIANO_FILES = [];
-for (let o = 1; o <= 7; o++) for (const n of ['C', 'D#', 'F#', 'A']) PIANO_FILES.push(n + o);
-PIANO_FILES.push('A0', 'C8');
-
-export const INSTRUMENTS = {
-  piano: {
-    name: 'Grand piano',
-    async load() {
-      const urls = {};
-      for (const n of PIANO_FILES) urls[n] = n.replace('#', 's') + '.mp3';
-      this.buffers = await new Promise((resolve, reject) => {
-        const b = new Tone.ToneAudioBuffers({ urls, baseUrl: '/samples/piano/', onload: () => resolve(b), onerror: reject });
-      });
-    },
-    createVoice() {
-      const urls = {};
-      for (const n of PIANO_FILES) urls[n] = this.buffers.get(n);
-      return new Tone.Sampler({ urls, release: 1, curve: 'exponential' });
-    },
-  },
-};
+import { INSTRUMENTS } from './instruments.js';
 
 // ---- Sound settings ------------------------------------------------------------
 // Every slider is 0..1 so the page can show it in plain words.
@@ -41,6 +17,9 @@ export const DEFAULT_SOUND = {
   shimmer: 0,
   warmth: 0,
   body: 0.5,
+  attack: 0,
+  drive: 0,
+  vibrato: 0,
 };
 
 export const SOUND_PRESETS = {
@@ -53,6 +32,13 @@ export const SOUND_PRESETS = {
 };
 
 const lerp = (a, b, t) => a + (b - a) * t;
+export const ringSeconds = (ring) => lerp(0.12, 6, ring * ring);
+export const attackSeconds = (attack) => lerp(0.002, 0.9, Math.pow(attack, 1.5));
+export const vibratoDepth = (steady, hand) => Math.min(0.6, steady * 0.15 + hand * 0.35);
+export function applyDrive(node, drive) {
+  node.wet.value = drive <= 0.01 ? 0 : lerp(0.35, 1, drive);
+  node.distortion = lerp(0.25, 0.95, drive);
+}
 
 export class SoundEngine {
   constructor() {
@@ -67,6 +53,10 @@ export class SoundEngine {
     const ctx = Tone.getContext();
     ctx.lookAhead = 0.01; // keep playing feeling instant
 
+    // Per-instrument shaping: amp drive (guitars) and vibrato (steady + from hand waves).
+    this.driveNode = new Tone.Distortion({ distortion: 0.4, oversample: '2x', wet: 0 });
+    this.vib = new Tone.Vibrato({ frequency: 5.5, depth: 0, maxDelay: 0.006 });
+    this.handVib = { depth: 0, rate: 5.5 };
     this.warmthNode = new Tone.Distortion({ distortion: 0.3, oversample: '2x', wet: 0 });
     this.chorus = new Tone.Chorus({ frequency: 0.9, delayTime: 4, depth: 0.6, spread: 120, wet: 0 }).start();
     this.filter = new Tone.Filter({ type: 'lowpass', frequency: 12000, rolloff: -12, Q: 0.3 });
@@ -79,7 +69,7 @@ export class SoundEngine {
     this.waveform = new Tone.Waveform(512);
     this.meter = new Tone.Meter({ smoothing: 0.85 });
 
-    Tone.connectSeries(this.warmthNode, this.chorus, this.filter, this.eq, this.delay, this.reverb, this.comp, this.limiter, this.master);
+    Tone.connectSeries(this.driveNode, this.vib, this.warmthNode, this.chorus, this.filter, this.eq, this.delay, this.reverb, this.comp, this.limiter, this.master);
     this.master.connect(Tone.getDestination());
     this.master.connect(this.waveform);
     this.master.connect(this.meter);
@@ -97,17 +87,37 @@ export class SoundEngine {
     this.ready = true;
   }
 
+  /** The first stage instruments plug into (drive → vibrato → shared effects). */
+  get input() { return this.driveNode; }
+
   async loadInstrument(id) {
-    const inst = INSTRUMENTS[id];
-    if (!inst.buffers) await inst.load();
-    this.live?.dispose();
-    this.loopVoice?.dispose();
+    const inst = INSTRUMENTS[id] || INSTRUMENTS.piano;
+    const ticket = (this._loadTicket = (this._loadTicket || 0) + 1);
+    await inst.load();
+    if (ticket !== this._loadTicket) return false; // someone picked another instrument meanwhile
+    this.live?.releaseAll?.();
+    const oldLive = this.live;
+    const oldLoop = this.loopVoice;
     this.live = inst.createVoice();
     this.loopVoice = inst.createVoice();
-    this.live.connect(this.warmthNode);
-    this.loopVoice.connect(this.warmthNode);
-    this.instrumentId = id;
+    this.live.connect(this.driveNode);
+    this.loopVoice.connect(this.driveNode);
+    this.instrumentId = inst.id;
     this.applySound();
+    setTimeout(() => { oldLive?.dispose(); oldLoop?.dispose(); }, 1500);
+    return true;
+  }
+
+  /** Hand wave → vibrato. depth 0..1, rate in Hz. */
+  setHandVibrato(depth, rate) {
+    this.handVib = { depth, rate };
+    if (this.ready) this.applyVibrato();
+  }
+
+  applyVibrato() {
+    const d = vibratoDepth(this.sound.vibrato, this.handVib.depth);
+    this.vib.depth.rampTo(d, 0.08);
+    this.vib.frequency.rampTo(this.handVib.depth > 0.05 ? this.handVib.rate : 5.5, 0.15);
   }
 
   setSound(patch) {
@@ -150,10 +160,17 @@ export class SoundEngine {
       this._revTimer = setTimeout(() => { this.reverb.decay = decay; }, all ? 0 : 250);
     }
     if (has('ring')) {
-      const r = lerp(0.12, 6, s.ring * s.ring);
+      const r = ringSeconds(s.ring);
       if (this.live) this.live.release = r;
       if (this.loopVoice) this.loopVoice.release = r;
     }
+    if (has('attack')) {
+      const a = attackSeconds(s.attack);
+      if (this.live) this.live.attack = a;
+      if (this.loopVoice) this.loopVoice.attack = a;
+    }
+    if (has('drive')) applyDrive(this.driveNode, s.drive);
+    if (has('vibrato')) this.applyVibrato();
   }
 
   baseCutoff() {
@@ -203,4 +220,4 @@ export class SoundEngine {
   }
 }
 
-export { Tone };
+export { Tone, INSTRUMENTS };

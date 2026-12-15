@@ -1,4 +1,5 @@
 import { SoundEngine, SOUND_PRESETS, DEFAULT_SOUND, INSTRUMENTS, Tone } from './audio.js';
+import { INSTRUMENT_LIST, FAMILIES, instrumentSound } from './instruments.js';
 import { HandTracker } from './hands.js';
 import { decideStep } from './fingers.js';
 import { Stage, STEP_COLORS } from './stage.js';
@@ -16,7 +17,7 @@ const $$ = (s) => [...document.querySelectorAll(s)];
 const SAVE_KEY = 'fingerkeys:v1';
 const defaults = {
   mode: 'notes', song: 'scale', custom: 'Am F C G', rootPc: 0, scaleId: 'major', octave: 4,
-  bass: true, sevenths: false, strum: 0.15, hands: 'two', swap: false, camId: '', camFlips: {}, lite: false, heightVol: false, tiltTone: true,
+  bass: true, sevenths: false, strum: 0.15, hands: 'two', swap: false, instrument: 'piano', handVib: true, vibSense: 0.5, camId: '', camFlips: {}, lite: false, heightVol: false, tiltTone: true,
   sound: { ...DEFAULT_SOUND }, soundPreset: 'grand', recKind: 'video', voice: true, mic: 0.5, snap: true,
   tempo: 80, click: false, bandOn: true, bandVol: 0.6, practice: 1,
 };
@@ -38,6 +39,8 @@ const stage = new Stage(canvas, video);
 const tracker = new HandTracker(video);
 tracker.swap = S.swap;
 tracker.lite = S.lite;
+tracker.wobble.play.sensitivity = S.vibSense;
+tracker.wobble.pick.sensitivity = S.vibSense;
 stage.lite = S.lite;
 const recorder = new Recorder(engine, canvas);
 const looper = new Looper(engine);
@@ -164,6 +167,7 @@ function sectionText() {
 }
 
 // Called every camera frame.
+let liveVib = { depth: 0, rate: 5.5 };
 let tiltSmooth = 0;
 tracker.onUpdate = (r) => {
   if (manual) return;
@@ -181,6 +185,10 @@ tracker.onUpdate = (r) => {
     t = Math.max(-1, Math.min(1, adj / 40));
   }
   tiltSmooth += (t - tiltSmooth) * 0.25;
+  const wob = S.hands === 'one' ? r.pickWob : r.playWob;
+  const vd = S.handVib && wob ? wob.depth : 0;
+  if (Math.abs(vd - (engine.handVib?.depth ?? 0)) > 0.02 || (vd > 0 && Math.abs(wob.rate - engine.handVib.rate) > 0.3)) engine.setHandVibrato(vd, wob ? wob.rate : 5.5);
+  liveVib = { depth: vd, rate: wob ? wob.rate : 5.5 };
   if (Math.abs(tiltSmooth - (engine.tilt || 0)) > 0.02) engine.setTilt(tiltSmooth);
 };
 
@@ -302,6 +310,10 @@ const SLIDERS = {
   room: { label: 'Room', ends: ['Small and dry', 'Huge hall'], hint: 'How big the space sounds. More room makes notes blend and float (this is called reverb).', sound: true },
   ring: { label: 'Let notes ring', ends: ['Short', 'Long, like the pedal'], hint: 'How long notes keep sounding after you stop playing them.', sound: true },
   touch: { label: 'Touch', ends: ['Soft press', 'Hard hit'], hint: 'How hard the keys are struck. Harder is louder and punchier.', sound: true },
+  attack: { label: 'Attack', ends: ['Sharp hit', 'Slow swell'], hint: 'How notes start. Slow swells sound bowed or breathed, like a violin or a flute.', sound: true },
+  drive: { label: 'Drive', ends: ['Clean', 'Distorted amp'], hint: 'Pushes the sound through a guitar amp. Turn it up for rock and metal.', sound: true },
+  vibrato: { label: 'Steady vibrato', ends: ['None', 'Lots'], hint: 'A gentle pitch wobble on every note. Waving your hand adds more on top.', sound: true },
+  vibSense: { label: 'Wave sensitivity', ends: ['Big waves only', 'Small shakes count'], hint: 'How much you need to shake your hand to get vibrato.', get: () => S.vibSense, set: (v) => { S.vibSense = v; tracker.wobble.play.sensitivity = v; tracker.wobble.pick.sensitivity = v; } },
   echo: { label: 'Echo', ends: ['None', 'Lots'], hint: 'Repeats each note after it plays, like singing in a canyon (this is called delay).', sound: true },
   echoRepeats: { label: 'Echo repeats', ends: ['One bounce', 'Many bounces'], hint: 'How many times the echo comes back. Needs some Echo turned up to hear it.', sound: true },
   shimmer: { label: 'Shimmer', ends: ['Steady', 'Wobbly'], hint: 'A gentle wobble, like an old cassette or a dreamy keyboard (this is called chorus).', sound: true },
@@ -358,6 +370,10 @@ function applySoundPreset(id, quiet) {
   if (!p) return;
   const { label, hint, ...vals } = p;
   vals.volume = S.sound.volume; // keep the listener's volume
+  // Keep how the chosen instrument plays (attack, drive, vibrato).
+  vals.attack = S.sound.attack ?? 0;
+  vals.drive = S.sound.drive ?? 0;
+  vals.vibrato = S.sound.vibrato ?? 0;
   S.sound = { ...vals };
   S.soundPreset = id;
   engine.setSound(S.sound);
@@ -615,7 +631,11 @@ function buildPanel() {
     engine.setSound({ echoSpeed: echoSpeed.value });
     save();
   });
-  $('#resetSound').addEventListener('click', () => applySoundPreset('grand'));
+  $('#resetSound').addEventListener('click', () => { applySoundPreset('grand', true); pickInstrument(S.instrument, true); toast('Sound reset'); });
+  buildInstrumentPicker();
+  const hv = $('#handVibChk');
+  hv.checked = S.handVib;
+  hv.addEventListener('change', () => { S.handVib = hv.checked; if (!S.handVib) engine.setHandVibrato(0, 5.5); save(); });
 
   const voice = $('#voiceChk');
   voice.checked = S.voice;
@@ -936,11 +956,50 @@ window.addEventListener('keyup', (e) => {
   }
 });
 
+// ---------------------------------------------------------------- instruments
+function buildInstrumentPicker() {
+  const sel = $('#instSel');
+  sel.innerHTML = FAMILIES.map((f) => `<optgroup label="${f}">${INSTRUMENT_LIST.filter((i) => i.family === f)
+    .map((i) => `<option value="${i.id}">${i.name}</option>`).join('')}</optgroup>`).join('');
+  sel.value = INSTRUMENTS[S.instrument] ? S.instrument : 'piano';
+  $('#instHint').textContent = (INSTRUMENTS[S.instrument] || INSTRUMENTS.piano).hint;
+  sel.addEventListener('change', () => pickInstrument(sel.value));
+}
+
+/** Switch the live instrument and bring in its own attack, drive and vibrato. */
+async function pickInstrument(id, quiet) {
+  const inst = INSTRUMENTS[id] || INSTRUMENTS.piano;
+  S.instrument = inst.id;
+  $('#instSel').value = inst.id;
+  $('#instHint').textContent = inst.hint;
+  Object.assign(S.sound, instrumentSound(inst.id));
+  S.soundPreset = null;
+  paintPresets();
+  sliderPainters.forEach((f) => f());
+  save();
+  if (!engine.ready) return;
+  setPlaying(0, 0, 1);
+  loadingMsg = `Loading ${inst.name.toLowerCase()}…`;
+  try {
+    const done = await engine.loadInstrument(inst.id);
+    if (done) {
+      engine.setSound(S.sound);
+      if (!quiet) toast(inst.name);
+    }
+  } catch (e) {
+    console.error(e);
+    toast(`The ${inst.name.toLowerCase()} didn’t load. Check your connection and try again.`);
+  }
+  loadingMsg = '';
+}
+
 // ---------------------------------------------------------------- start
 async function ensureEngine() {
   if (engine.ready) return;
-  loadingMsg = 'Loading piano sounds…';
-  await pianoPromise;
+  const inst = INSTRUMENTS[S.instrument] || INSTRUMENTS.piano;
+  loadingMsg = `Loading ${inst.name.toLowerCase()}…`;
+  if (inst.id === 'piano') await pianoPromise;
+  engine.instrumentId = inst.id;
   await engine.init();
   band.init();
   engine.setTempo(S.tempo);

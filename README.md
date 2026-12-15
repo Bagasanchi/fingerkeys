@@ -40,5 +40,7 @@ npm test
 ## Credits
 
 - Piano: [Salamander Grand Piano](https://archive.org/details/SalamanderGrandPianoV3) by Alexander Holm, CC BY 3.0 (via `@audio-samples/piano-mp3-velocity8`).
+- Other sampled instruments: [FluidR3 GM sound font](https://member.keymusician.com/Member/FluidR3_GM/index.html) by Frank Wen, CC BY 3.0, rendered to MP3 by [midi-js-soundfonts](https://github.com/gleitz/midi-js-soundfonts) (Benjamin Gleitzman). Stored in `public/samples/gm`.
+- Morin khuur: a synth model made in this app, not recordings.
 - Hand tracking: [MediaPipe Hand Landmarker](https://ai.google.dev/edge/mediapipe/solutions/vision/hand_landmarker) by Google, Apache 2.0.
 - Audio: [Tone.js](https://tonejs.github.io/), MIT.

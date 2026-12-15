@@ -183,6 +183,11 @@
             <p class="hint">For left-handed players, or if the labels on screen show the wrong hand.</p>
           </div>
           <div class="field">
+            <label class="check"><input type="checkbox" id="handVibChk" /> Wave your hand for vibrato</label>
+            <p class="hint">Shake your playing hand side to side while a note sounds. Faster shakes wobble faster, wider shakes wobble more. Best on violin, cello, morin khuur, guitars and voices.</p>
+          </div>
+          <div class="field slider" data-k="vibSense"></div>
+          <div class="field">
             <label class="check"><input type="checkbox" id="tiltChk" /> Wrist tilt changes the tone</label>
             <p class="hint">Lean your playing hand to the left for a darker sound, to the right for a brighter one. Straight up is normal.</p>
           </div>
@@ -197,9 +202,12 @@
       <div class="tabpane" data-pane="sound">
         <div class="field">
           <label for="instSel">Instrument</label>
-          <select id="instSel"><option value="piano">Grand piano</option></select>
-          <p class="hint">A real recorded grand piano.</p>
+          <select id="instSel"></select>
+          <p class="hint" id="instHint"></p>
         </div>
+        <div class="field slider" data-k="attack"></div>
+        <div class="field slider" data-k="drive"></div>
+        <div class="field slider" data-k="vibrato"></div>
         <div class="field">
           <label>Quick sounds</label>
           <div class="presets" id="presets"></div>
