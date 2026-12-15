@@ -70,7 +70,7 @@ export class Band {
    * kind: 'groove' (normal), 'last' (one hit, let it ring), 'hold' (silent bar).
    * second: the chord for beats 3 and 4, if it changes halfway.
    */
-  playBar(time, chord, { kind = 'groove', fill = false, second = null } = {}) {
+  playBar(time, chord, { kind = 'groove', fill = false, second = null, drums = true, bass = true } = {}) {
     if (!this.ready || !chord) return;
     const q = Tone.Time('4n').toSeconds();
     const e = q / 2;
@@ -81,10 +81,18 @@ export class Band {
 
     if (kind === 'hold') return;
     if (kind === 'last') {
-      this.kick.triggerAttackRelease('C1', '8n', time, 0.9);
-      this.bass.triggerAttackRelease(root, q * 7, time, 0.85);
+      if (drums) this.kick.triggerAttackRelease('C1', '8n', time, 0.9);
+      if (bass) this.bass.triggerAttackRelease(root, q * 7, time, 0.85);
       return;
     }
+    if (drums) this.drumBar(time, fill);
+    if (bass) this.bassBar(time, root, fifth, octave, second);
+  }
+
+  drumBar(time, fill) {
+    const q = Tone.Time('4n').toSeconds();
+    const e = q / 2;
+    const s = q / 4;
 
     // Drums: a slow, laid-back beat. Kick on 1 and the "and" of 2 and 3,
     // snare on 2 and 4, hats on every eighth.
@@ -102,6 +110,12 @@ export class Band {
       this.snare.triggerAttackRelease('32n', time + 3 * q + e + s, 0.7);
     }
 
+  }
+
+  bassBar(time, root, fifth, octave, second) {
+    const q = Tone.Time('4n').toSeconds();
+    const e = q / 2;
+    const s = q / 4;
     // Bass follows the chord: root, a short push, then fifth and octave.
     this.bass.triggerAttackRelease(root, q * 1.4, time, 0.95);
     this.bass.triggerAttackRelease(root, s * 1.5, time + q + e, 0.6);

@@ -59,11 +59,11 @@ export class Kit {
 
 // ---- Track parts ------------------------------------------------------------------------
 export const PARTS = {
-  drums: { label: 'Drums', hint: 'Left hand picks a beat (1–7 fingers), right hand starts it (1 finger) and stops it (fist).' },
-  bass: { label: 'Bass line', hint: 'Left hand picks the chord, and you play its lowest note. Right hand: 1 finger plays, 2 goes an octave up, 3 an octave down.' },
-  chords: { label: 'Chords', hint: 'Like the Play tab: left hand picks the chord, right hand plays it.' },
-  notes: { label: 'Melody (single notes)', hint: 'Left hand picks a note of the scale, right hand plays it. Wave your playing hand for vibrato.' },
-  voice: { label: 'Your voice', hint: 'Sing or rap over everything you’ve recorded. Wear headphones so the mic only hears you.' },
+  drums: { label: 'Drums', hint: 'Your left hand picks a beat (1 to 7 fingers, shown on the pads). The beat keeps going while your right hand holds up a finger, in time with the song. Make a fist to stop it.' },
+  bass: { label: 'Bass line', hint: 'Your left hand picks the chord, the same fingers as the Play tab, and you play its lowest note. Right hand: one finger plays, two goes an octave up, three an octave down.' },
+  chords: { label: 'Chords', hint: 'The same as the Play tab: your left hand picks the chord, your right hand plays it. Follow Now and Next on the video.' },
+  notes: { label: 'Melody', hint: 'Your left hand picks a note of the scale, your right hand plays it. Shake your playing hand gently side to side for vibrato.' },
+  voice: { label: 'Your voice', hint: 'Sing or rap over everything you have recorded. Wear headphones, so the microphone hears only you and not the song.' },
 };
 
 export const DEFAULT_TRACKS = [
@@ -78,53 +78,7 @@ export function newTrack(part, inst, id) {
   return { id: id || `${part}-${Math.random().toString(36).slice(2, 7)}`, part, inst, vol: 0.8, mute: false, events: [], vib: [], sound: null };
 }
 
-// ---- Events ----------------------------------------------------------------------------
-// A track's events are { beat, v } in song beats (4 per bar), sorted by beat.
-// v is what was playing from that beat on: a list of notes, a drum beat number, or null.
-
-/** Round a beat to the nearest sixteenth note. */
-export const snap16 = (beat) => Math.round(beat * 4) / 4;
-
-/** What was playing at `beat`. */
-export function stateAt(events, beat) {
-  let v = null;
-  for (const e of events) {
-    if (e.beat > beat + 1e-6) break;
-    v = e.v;
-  }
-  return v;
-}
-
-/** Events with from <= beat < to. */
-export function eventsIn(events, from, to) {
-  return events.filter((e) => e.beat >= from - 1e-6 && e.beat < to - 1e-6);
-}
-
-/**
- * Put a new take into a track: keep the old events outside [from, to),
- * use the new take inside it, and drop repeats of the same value.
- */
-export function mergeTake(old, take, from, to) {
-  const keep = old.filter((e) => e.beat < from - 1e-6 || e.beat >= to - 1e-6);
-  const inside = take.filter((e) => e.beat >= from - 1e-6 && e.beat < to - 1e-6);
-  // After the take, go back to what the old track was doing there.
-  const after = old.length ? stateAt(old, to) : null;
-  const merged = [...keep.filter((e) => e.beat < from - 1e-6), { beat: from, v: null }, ...inside];
-  merged.push({ beat: to, v: after }, ...keep.filter((e) => e.beat >= to - 1e-6));
-  merged.sort((a, b) => a.beat - b.beat);
-  const out = [];
-  for (const e of merged) {
-    if (out.length && Math.abs(out[out.length - 1].beat - e.beat) < 1e-6) out[out.length - 1] = e;
-    else if (!out.length || !same(out[out.length - 1].v, e.v)) out.push(e);
-  }
-  while (out.length && out[0].v == null) out.shift();
-  return out;
-}
-
-export function same(a, b) {
-  if (Array.isArray(a) && Array.isArray(b)) return a.length === b.length && a.every((n, i) => n === b[i]);
-  return a === b;
-}
+export { snap16, stateAt, eventsIn, mergeTake, mergeVib, filledBars, same } from './takes.js';
 
 // ---- Playback voices ------------------------------------------------------------------
 /** The sound chain for one track: instrument → drive → vibrato → volume → shared effects. */

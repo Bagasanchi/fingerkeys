@@ -9,6 +9,7 @@ import {
   KEY_ROOTS, SCALES, presetRows, sectionAt, songBars, noteForStep, diatonicChord, parseChord, voiceChord, usesFlats, pcName,
 } from './music.js';
 import { ALL_PRESETS, SONGS, searchPresets } from './songs.js';
+import { BEATS, PARTS, DEFAULT_TRACKS, newTrack, snap16, stateAt, eventsIn, mergeTake, mergeVib, filledBars, TrackVoice } from './studio.js';
 
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
@@ -19,7 +20,7 @@ const defaults = {
   mode: 'notes', song: 'scale', custom: 'Am F C G', rootPc: 0, scaleId: 'major', octave: 4,
   bass: true, sevenths: false, strum: 0.15, hands: 'two', swap: false, instrument: 'piano', handVib: true, vibSense: 0.5, camId: '', camFlips: {}, lite: false, heightVol: false, tiltTone: true,
   sound: { ...DEFAULT_SOUND }, soundPreset: 'grand', recKind: 'video', voice: true, mic: 0.5, snap: true,
-  tempo: 80, click: false, bandOn: true, bandVol: 0.6, practice: 1,
+  tempo: 80, click: false, bandOn: true, bandVol: 0.6, practice: 1, buildGuide: true,
 };
 let S = { ...defaults };
 try {
@@ -77,11 +78,28 @@ function slotChords() {
   return null;
 }
 
-function describeStep(step, octShift = 0) {
+function chordForStep(step) {
+  const slots = slotChords();
+  if (slots) return slots[step - 1] || null;
+  return diatonicChord(step, { rootPc: S.rootPc, scaleId: S.scaleId, sevenths: S.sevenths });
+}
+
+function describeStep(step, octShift = 0, modeOverride = null) {
   if (!step) return null;
+  const mode = modeOverride || liveMode();
   const flats = usesFlats(S.rootPc, SCALES[S.scaleId].family);
   const color = STEP_COLORS[(step - 1) % 7];
-  if (S.mode === 'chords') {
+  if (mode === 'drums') {
+    const beat = BEATS[step - 1];
+    return beat ? { notes: [], drum: step, label: beat.name, sub: beat.sub, color } : null;
+  }
+  if (mode === 'bass') {
+    const chord = chordForStep(step);
+    if (!chord) return null;
+    const midi = Band.bassMidi(chord) + 12 * octShift;
+    return { notes: [midi], label: pcName(midi, flats), sub: `bass of ${chord.name}`, color };
+  }
+  if (mode === 'chords') {
     const slots = slotChords();
     let chord;
     if (slots) {
@@ -108,8 +126,11 @@ let current = { key: null, notes: [], step: 0, desc: null };
 let songPos = 0;
 let PA = null; // play along with the band: { bars, loop, bar, beat, tick, id, hits }
 let manual = null; // { step, oct } from keyboard or pads
+// Build the song: tracks for the current song, which one is armed, sounds for playback.
+let B = { active: false, song: null, tracks: [], armedId: null, voices: new Map(), players: [], audio: new Map(), liveDrum: 0, bus: null, room: null };
+const sounding = () => current.notes.length > 0 || !!current.drum;
 
-function strumMs() { return S.mode === 'chords' ? Math.round(S.strum * 120) : 0; }
+function strumMs() { return liveMode() === 'chords' ? Math.round(S.strum * 120) : 0; }
 
 function setPlaying(step, octShift, gain) {
   const key = step ? `${step}|${octShift}|${settingsVer}` : null;
@@ -118,17 +139,29 @@ function setPlaying(step, octShift, gain) {
     engine.noteOff(current.notes);
     looper.capture('off', current.notes);
   }
+  B.liveDrum = 0;
   if (!step || !engine.ready) {
+    if (sounding()) buildCapture(null);
     current = { key: null, notes: [], step: 0, desc: null };
     renderPadStates();
     return;
   }
   const d = describeStep(step, octShift);
   if (!d) {
+    if (sounding()) buildCapture(null);
     current = { key, notes: [], step, desc: null };
     renderPadStates();
     return;
   }
+  if (d.drum) {
+    B.liveDrum = d.drum;
+    current = { key, notes: [], step, desc: d, drum: d.drum };
+    buildCapture(d.drum);
+    advanceSong(step);
+    renderPadStates();
+    return;
+  }
+  buildCapture(d.notes);
   const opts = { strumMs: strumMs(), gain };
   engine.noteOn(d.notes, opts);
   looper.capture('on', d.notes, opts);
@@ -139,7 +172,7 @@ function setPlaying(step, octShift, gain) {
 
 function songFlow() {
   const p = songPreset();
-  if (S.mode !== 'chords') return null;
+  if (!['chords', 'bass'].includes(liveMode())) return null;
   const rows = presetRows(p);
   return rows ? rows.flat() : null;
 }
@@ -189,6 +222,7 @@ tracker.onUpdate = (r) => {
   const vd = S.handVib && wob ? wob.depth : 0;
   if (Math.abs(vd - (engine.handVib?.depth ?? 0)) > 0.02 || (vd > 0 && Math.abs(wob.rate - engine.handVib.rate) > 0.3)) engine.setHandVibrato(vd, wob ? wob.rate : 5.5);
   liveVib = { depth: vd, rate: wob ? wob.rate : 5.5 };
+  if (sounding()) buildCaptureVib(vd, liveVib.rate);
   if (Math.abs(tiltSmooth - (engine.tilt || 0)) > 0.02) engine.setTilt(tiltSmooth);
 };
 
@@ -231,12 +265,12 @@ function renderPadStates() {
   const next = nextSongStep();
   const play = tracker.latest.play;
   // Only touch the page when something shown actually changed.
-  const key = `${current.step}|${current.notes.length > 0}|${picked}|${next}|${play}|${camOn}`;
+  const key = `${current.step}|${sounding()}|${picked}|${next}|${play}|${camOn}`;
   if (key === lastPadKey) return;
   lastPadKey = key;
   $$('#pads .pad').forEach((el) => {
     const s = Number(el.dataset.step);
-    el.classList.toggle('on', current.step === s && current.notes.length > 0);
+    el.classList.toggle('on', current.step === s && sounding());
     el.classList.toggle('picked', picked === s);
     el.classList.toggle('next', next === s && current.step !== s);
   });
@@ -255,7 +289,7 @@ function hintText() {
   const playSide = S.swap ? 'left' : 'right';
   const next = nextSongStep();
   const nextTxt = next ? ` · next: <b>${FINGER_LABELS[next - 1].split(' ')[0]}</b> (${describeStep(next)?.label})${sectionText()}` : '';
-  if (current.notes.length) {
+  if (sounding()) {
     return `Playing <b>${current.desc.label}</b>${nextTxt || (S.hands === 'two' && !manual ? ` · make a fist with your ${playSide} hand to stop` : '')}`;
   }
   if (!camOn) return `Hold keys <b>1–7</b> or press the pads below to play${nextTxt}`;
@@ -535,6 +569,8 @@ function applySong(id) {
   if (p.sound) { applySoundPreset(p.sound, true); changes.push(SOUND_PRESETS[p.sound].label + ' sound'); }
   paintMode();
   musicChanged();
+  loadBuild();
+  renderBuild();
   if (changes.length) toast(`Set up for ${p.title}: ${changes.join(', ')}`);
 }
 
@@ -546,7 +582,9 @@ function buildPanel() {
   $$('.tab').forEach((t) => t.addEventListener('click', () => {
     $$('.tab').forEach((x) => x.classList.toggle('on', x === t));
     $$('.tabpane').forEach((p) => p.classList.toggle('on', p.dataset.pane === t.dataset.tab));
+    setBuildActive(t.dataset.tab === 'build');
   }));
+  buildBuildPanel();
 
   paintMode = seg('#modeSeg', 'mode', musicChanged);
   seg('#handSeg', 'hands', () => { paintPlayPanel(); });
@@ -789,8 +827,10 @@ function paintPlayAlongBtn() {
 }
 
 function lessonLabel(step) {
-  const d = describeStep(step);
-  return { f: FINGER_LABELS[step - 1].split(' ').pop(), name: d?.label || '' };
+  const d = describeStep(step, 0, 'chords');
+  // In Build mode the finger only matters when the fingers pick chords.
+  const fingers = !PA?.build || ['chords', 'bass'].includes(liveMode());
+  return { f: fingers ? FINGER_LABELS[step - 1].split(' ').pop() : '', name: d?.label || '' };
 }
 
 function barOfSection(i) {
@@ -909,11 +949,542 @@ function stopPlayAlong(quiet) {
   renderLesson();
   renderPadStates();
   lastHint = null;
+  if (run.build) { finishBuildRun(run); return; }
   if (!quiet) {
     const playable = run.bars.reduce((n, b, k) => n + (b.kind !== 'hold' && k <= run.bar ? 1 : 0)
       + (b.second && (k < run.bar || (k === run.bar && run.half)) ? 1 : 0), 0);
     if (playable) toast(`You played ${Math.min(run.hits.size, playable)} of ${playable} chords on time`);
   }
+}
+
+// ---------------------------------------------------------------- build the song
+// Record one instrument at a time over the song. Tracks keep what was played
+// (not sound), so they stay in time and can be redone, muted or turned down.
+// B is declared near PA, at the top.
+
+function buildKey(id) { return `fingerkeys:build:${id}`; }
+
+function loadBuild() {
+  const id = S.song;
+  if (B.song === id && B.tracks.length) return;
+  disposeVoices();
+  B.song = id;
+  B.audio = new Map();
+  let saved = null;
+  try { saved = JSON.parse(localStorage.getItem(buildKey(id)) || 'null'); } catch { /* ignore */ }
+  if (saved?.tracks?.length) {
+    B.tracks = saved.tracks.map((t) => ({ ...newTrack(t.part, t.inst, t.id), ...t, events: t.part === 'voice' ? [] : (t.events || []) }));
+    B.armedId = saved.armedId;
+  } else {
+    B.tracks = DEFAULT_TRACKS.map((d) => newTrack(d.part, d.inst, d.id));
+    B.armedId = B.tracks[0].id;
+  }
+  if (!B.tracks.some((t) => t.id === B.armedId)) B.armedId = B.tracks[0]?.id || null;
+}
+
+function saveBuild() {
+  const tracks = B.tracks.map((t) => ({ ...t, events: t.part === 'voice' ? [] : t.events }));
+  try { localStorage.setItem(buildKey(B.song), JSON.stringify({ tracks, armedId: B.armedId })); } catch { /* storage full */ }
+}
+
+function armedTrack() { return B.tracks.find((t) => t.id === B.armedId) || null; }
+
+/** What the fingers play right now: the armed track's part while the Build tab is open. */
+function liveMode() {
+  if (!B.active) return S.mode;
+  const t = armedTrack();
+  if (!t) return S.mode;
+  return { drums: 'drums', bass: 'bass', chords: 'chords', notes: 'notes', voice: S.mode }[t.part];
+}
+
+function buildAvailable() {
+  const p = songPreset();
+  return !!p.slots && !!presetRows(p) && p.meter !== 3;
+}
+
+function trackHas(t) { return t.part === 'voice' ? B.audio.has(t.id) : t.events.some((e) => e.v != null); }
+
+/** Is this part played by one of their own tracks (so the guide band leaves it out)? */
+function partCovered(part, run) {
+  if (run?.build.kind === 'record' && run.build.track.part === part) return true;
+  return B.tracks.some((t) => t.part === part && !t.mute && trackHas(t));
+}
+
+/** Load the armed track's instrument into the live engine (or the player's own instrument). */
+async function syncLiveInstrument() {
+  if (!engine.ready) return;
+  const t = B.active ? armedTrack() : null;
+  const want = t && t.inst && t.part !== 'drums' && t.part !== 'voice' ? t.inst : S.instrument;
+  const sound = t && t.inst && t.part !== 'drums' && t.part !== 'voice'
+    ? { ...S.sound, ...(t.sound || instrumentSound(t.inst)) }
+    : S.sound;
+  setPlaying(0, 0, 1);
+  if (engine.instrumentId !== want) {
+    const inst = INSTRUMENTS[want] || INSTRUMENTS.piano;
+    loadingMsg = `Loading ${inst.name.toLowerCase()}…`;
+    try { await engine.loadInstrument(want); } catch (e) { console.error(e); toast(`The ${inst.name.toLowerCase()} didn’t load. Check your connection and try again.`); }
+    loadingMsg = '';
+  }
+  engine.setSound(sound);
+}
+
+function setBuildActive(on) {
+  if (B.active === on) return;
+  if (!on && PA?.build) stopPlayAlong(true);
+  B.active = on;
+  if (on) { loadBuild(); renderBuild(); }
+  settingsVer++;
+  setPlaying(0, 0, 1);
+  renderPads();
+  renderProgression();
+  syncLiveInstrument();
+}
+
+function armTrack(id) {
+  if (PA?.build) return;
+  B.armedId = id;
+  saveBuild();
+  settingsVer++;
+  renderBuild();
+  renderPads();
+  renderProgression();
+  syncLiveInstrument();
+}
+
+function disposeVoices() {
+  for (const v of B.voices.values()) v.dispose();
+  B.voices.clear();
+  B.players.forEach((p) => p.dispose());
+  B.players = [];
+}
+
+function studioBus() {
+  if (!B.bus) {
+    B.bus = new Tone.Volume(-1);
+    B.room = new Tone.Reverb({ decay: 2.2, preDelay: 0.02, wet: 0.2 });
+    B.room.connect(B.bus);
+    B.bus.connect(engine.comp);
+  }
+  return B.room;
+}
+
+function trackVoice(t) {
+  let v = B.voices.get(t.id);
+  if (!v) { v = new TrackVoice(t, studioBus()); B.voices.set(t.id, v); }
+  v.track = t;
+  return v;
+}
+
+const INST_OPTIONS = () => FAMILIES.map((f) => `<optgroup label="${f}">${INSTRUMENT_LIST.filter((i) => i.family === f)
+  .map((i) => `<option value="${i.id}">${i.name}</option>`).join('')}</optgroup>`).join('');
+
+function trackState(t) {
+  if (t.part === 'voice') return B.audio.has(t.id) ? 'Recorded' : 'Not recorded yet';
+  const n = filledBars(t);
+  return n ? `Recorded, ${n} bar${n === 1 ? '' : 's'}` : 'Not recorded yet';
+}
+
+function renderBuild() {
+  if (!B.active) return;
+  const p = songPreset();
+  const ok = buildAvailable();
+  $('#buildSong').innerHTML = ok
+    ? `<b>${p.title}</b>${p.artist ? ` · ${p.artist}` : ''} · ${S.tempo} BPM`
+    : 'Pick a song on the Play tab first. Any song with chords and parts works, like the ones from the song list.';
+  $('#buildBody').hidden = !ok;
+  if (!ok) return;
+  const running = !!PA?.build;
+  const opts = INST_OPTIONS();
+  $('#trackList').innerHTML = B.tracks.map((t) => {
+    const part = PARTS[t.part];
+    const armed = t.id === B.armedId;
+    const rec = running && PA.build.kind === 'record' && PA.build.track.id === t.id;
+    const inst = t.part === 'drums' || t.part === 'voice' ? '' : `<select class="tr-inst" aria-label="Instrument for ${part.label}">${opts}</select>`;
+    return `<div class="track${armed ? ' armed' : ''}${rec ? ' rec' : ''}${t.mute ? ' muted' : ''}" data-id="${t.id}">
+      <button type="button" class="tr-arm" aria-pressed="${armed}" title="Record this track next"><span></span></button>
+      <div class="tr-main">
+        <div class="tr-top"><b>${part.label}</b>${inst}</div>
+        <div class="tr-bottom">
+          <input type="range" class="tr-vol" min="0" max="1" step="0.01" value="${t.vol}" aria-label="${part.label} volume" />
+          <button type="button" class="tr-mute${t.mute ? ' on' : ''}">${t.mute ? 'Muted' : 'Mute'}</button>
+          <button type="button" class="tr-clear"${trackHas(t) ? '' : ' disabled'}>Clear</button>
+        </div>
+        <small class="tr-state">${rec ? '● Recording…' : trackState(t)}</small>
+      </div>
+      <button type="button" class="tr-del" aria-label="Remove ${part.label}">×</button>
+    </div>`;
+  }).join('');
+  $$('#trackList .tr-inst').forEach((sel) => {
+    const t = B.tracks.find((x) => x.id === sel.closest('.track').dataset.id);
+    sel.value = t.inst;
+  });
+  const sel = $('#buildFromSel');
+  const keep = sel.value;
+  sel.innerHTML = p.sections
+    ? p.sections.map((sec, k) => `<option value="${k}">${sec.name} (${sec.time})</option>`).join('')
+    : '<option value="0">The beginning</option>';
+  if ([...sel.options].some((o) => o.value === keep)) sel.value = keep;
+  sel.disabled = !p.sections || running;
+  $('#guideChk').checked = S.buildGuide;
+  paintBuildButtons();
+}
+
+function paintBuildButtons() {
+  if (!B.active) return;
+  const t = armedTrack();
+  const kind = PA?.build?.kind;
+  const recBtn = $('#buildRecBtn');
+  recBtn.classList.toggle('on', kind === 'record');
+  $('#buildRecLabel').textContent = kind === 'record' ? 'Stop recording' : t ? `Record ${PARTS[t.part].label.toLowerCase()}` : 'Pick a track';
+  recBtn.disabled = !t || (kind && kind !== 'record');
+  const playBtn = $('#buildPlayBtn');
+  playBtn.textContent = kind === 'play' ? 'Stop' : 'Play my song';
+  playBtn.disabled = kind === 'record' || kind === 'mix';
+  const mixBtn = $('#buildMixBtn');
+  mixBtn.textContent = kind === 'mix' ? 'Saving… press to stop early' : 'Save the whole song as a sound file';
+  mixBtn.disabled = kind === 'record' || kind === 'play';
+  $('#buildHint').textContent = t ? PARTS[t.part].hint : 'Pick a track with the round button on its left.';
+}
+
+function buildBeatNow(run) {
+  const b = run.build;
+  if (b.t0 == null) return b.startBeat;
+  const raw = Tone.getContext().rawContext;
+  const lat = (raw.outputLatency || 0) + (raw.baseLatency || 0) + (camOn && !manual ? 0.1 : 0.02);
+  return (raw.currentTime - lat - b.t0) / b.spb + b.startBeat;
+}
+
+/** Called whenever what the fingers play changes. */
+function buildCapture(v) {
+  const run = PA;
+  if (!run?.build || run.build.kind !== 'record') return;
+  const b = run.build;
+  if (b.track.part === 'voice') return;
+  const beat = Math.max(b.startBeat, snap16(buildBeatNow(run)));
+  const last = b.take[b.take.length - 1];
+  // A very short tap still sounds: move its end to the next sixteenth.
+  if (last && v == null && last.v != null && Math.abs(last.beat - beat) < 1e-6 && beat > b.startBeat) {
+    b.take.push({ beat: beat + 0.25, v: null });
+    return;
+  }
+  b.take.push({ beat, v });
+}
+
+function buildCaptureVib(depth, rate) {
+  const run = PA;
+  if (!run?.build || run.build.kind !== 'record') return;
+  const b = run.build;
+  if (b.track.part === 'drums' || b.track.part === 'voice') return;
+  const last = b.vib[b.vib.length - 1] || { d: 0, r: 5.5 };
+  if (Math.abs(depth - last.d) < 0.05 && Math.abs(rate - last.r) < 0.5) return;
+  const beat = Math.max(b.startBeat, Math.round(buildBeatNow(run) * 100) / 100);
+  b.vib.push({ beat, d: Math.round(depth * 100) / 100, r: Math.round(rate * 10) / 10 });
+}
+
+async function startMic() {
+  const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: false, autoGainControl: false } });
+  const type = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus'].find((m) => window.MediaRecorder && MediaRecorder.isTypeSupported(m)) || '';
+  const rec = new MediaRecorder(stream, type ? { mimeType: type } : undefined);
+  const chunks = [];
+  rec.ondataavailable = (e) => e.data.size && chunks.push(e.data);
+  const mic = { stream, rec, chunks, startCtx: null };
+  mic.started = new Promise((res) => { rec.onstart = () => { mic.startCtx = Tone.getContext().rawContext.currentTime; res(); }; });
+  mic.stopped = new Promise((res) => { rec.onstop = () => res(new Blob(chunks, { type: rec.mimeType || type })); });
+  rec.start(250);
+  await mic.started;
+  return mic;
+}
+
+async function startBuildRun(kind) {
+  if (PA) stopPlayAlong(true);
+  if (!started) { toast('Turn on the camera first, or choose “No camera”, then come back here.'); return; }
+  await Tone.start();
+  if (!engine.ready) { try { await ensureEngine(); } catch { return; } }
+  if (!buildAvailable()) return;
+  band.init();
+  if (looper.state === 'playing') looper.stopPlaying();
+  const track = kind === 'record' ? armedTrack() : null;
+  if (kind === 'record' && !track) return;
+  const p = songPreset();
+  const from = p.sections ? Number($('#buildFromSel').value || 0) : 0;
+  const full = songBars(p, 0).bars;
+  const { bars } = songBars(p, from);
+  if (!bars.length) return;
+  const offset = full.length - bars.length;
+  const startBeat = offset * 4;
+
+  // Get every other track's sound ready before the count-in.
+  loadingMsg = 'Getting your tracks ready…';
+  const playing = B.tracks.filter((t) => !(track && t.id === track.id) && trackHas(t));
+  try {
+    for (const t of playing) await trackVoice(t).prepare();
+    if (track?.part === 'drums') await trackVoice(track).prepare();
+  } catch (e) {
+    console.error(e);
+    loadingMsg = '';
+    toast('Some instrument sounds didn’t load. Check your connection and try again.');
+    return;
+  }
+  loadingMsg = '';
+
+  let mic = null;
+  if (track?.part === 'voice') {
+    try { mic = await startMic(); } catch (e) {
+      console.warn(e);
+      toast('I couldn’t use the microphone. Allow it in the address bar and try again.');
+      return;
+    }
+  }
+  let mixRec = null;
+  if (kind === 'mix') {
+    try { await recorder.start({ video: false, voice: false }); mixRec = true; } catch { toast('Saving sound isn’t supported in this browser.'); return; }
+    $('#buildResult').hidden = true;
+  }
+
+  const tr = Tone.getTransport();
+  tr.bpm.value = S.tempo;
+  const spb = 60 / S.tempo;
+  const run = {
+    bars, loop: false, bar: -1, half: false, beat: -1, tick: 0, hits: new Set(), id: null,
+    build: { kind, track, offset, startBeat, endBeat: (offset + bars.length) * 4, spb, t0: null, take: [], vib: [], mic, mixRec, d16: null, ended: false },
+  };
+  PA = run;
+  const b = run.build;
+  if (track && track.part !== 'voice') buildCapture(current.drum || (current.notes.length ? current.notes : null));
+  const draw = (fn, time) => Tone.getDraw().schedule(() => { if (PA === run) fn(); }, time);
+  band.setOn(S.buildGuide);
+
+  run.id = tr.scheduleRepeat((time) => {
+    if (PA !== run) return;
+    const i = run.tick++;
+    const q = spb;
+    if (i === 0) {
+      b.t0 = time + 4 * q;
+      for (let k = 0; k < 4; k++) {
+        engine.tick(time + k * q, k === 0);
+        draw(() => { run.beat = k; renderLesson(); }, time + k * q);
+      }
+      return;
+    }
+    const bi = i - 1;
+    if (bi >= bars.length) { b.ended = true; draw(() => stopPlayAlong(false), time); return; }
+    const bar = bars[bi];
+    const A = offset + bi;
+    const chord = slotChords()?.[bar.step - 1];
+    const second = bar.second && slotChords()?.[bar.second.step - 1];
+
+    const drums = !partCovered('drums', run);
+    const bassOn = !partCovered('bass', run);
+    if (S.buildGuide && (drums || bassOn)) band.playBar(time, chord, { kind: bar.kind, fill: bar.fill, second, drums, bass: bassOn });
+    // A click to keep time while recording, when no drums are playing.
+    const otherDrums = B.tracks.some((t) => t.part === 'drums' && t !== track && !t.mute && trackHas(t));
+    if (kind === 'record' && !otherDrums && !(S.buildGuide && drums)) for (let k = 0; k < 4; k++) engine.tick(time + k * q, k === 0);
+
+    for (const t of B.tracks) {
+      if (track && t.id === track.id) continue;
+      if (!trackHas(t)) continue;
+      const v = B.voices.get(t.id);
+      if (!v) continue;
+      const lo = A * 4;
+      const hi = lo + 4;
+      if (t.part === 'voice') {
+        if (bi === 0) {
+          const a = B.audio.get(t.id);
+          const pl = new Tone.Player(a.buffer).connect(v.vol);
+          B.players.push(pl);
+          const off = (lo - a.beat) * q;
+          if (off >= 0) { if (off < a.buffer.duration) pl.start(time, off); } else pl.start(time - off);
+        }
+        continue;
+      }
+      if (t.part === 'drums') {
+        for (let s = 0; s < 16; s++) {
+          const beat = stateAt(t.events, lo + s / 4);
+          if (beat) v.kit.step(beat, s, time + (s * q) / 4);
+        }
+        continue;
+      }
+      const strum = t.part === 'chords' ? Math.round(S.strum * 120) : 0;
+      if (bi === 0) {
+        v.play(stateAt(t.events, lo), time, strum);
+        const vb = [...t.vib].reverse().find((e) => e.beat <= lo + 1e-6);
+        v.vibrato(vb ? vb.d : 0, vb ? vb.r : 5.5, time);
+      }
+      for (const e of eventsIn(t.events, lo, hi)) {
+        if (bi === 0 && e.beat <= lo + 1e-6) continue;
+        v.play(e.v, time + (e.beat - lo) * q, strum);
+      }
+      for (const e of eventsIn(t.vib, lo, hi)) v.vibrato(e.d, e.r, time + (e.beat - lo) * q);
+    }
+
+    for (let k = 0; k < 4; k++) {
+      draw(() => {
+        if (k === 0 || (k === 2 && bar.second)) {
+          run.bar = bi;
+          run.half = k === 2;
+          songPos = playAlongNow().chip;
+          renderProgression();
+          renderPadStates();
+        }
+        run.beat = k;
+        renderLesson();
+      }, time + k * q);
+    }
+  }, '1m', tr.state === 'started' ? tr.nextSubdivision('1m') : 0);
+
+  // The drum beat you're holding plays on the sixteenth-note grid.
+  if (track?.part === 'drums') {
+    const kit = trackVoice(track);
+    b.d16 = tr.scheduleRepeat((time) => {
+      if (PA !== run || b.t0 == null || time < b.t0 - 0.002 || !B.liveDrum) return;
+      const s = Math.round((time - b.t0) / (spb / 4)) % 16;
+      kit.kit.step(B.liveDrum, s, time);
+    }, '16n', tr.state === 'started' ? tr.nextSubdivision('16n') : 0);
+  }
+  if (tr.state !== 'started') tr.start('+0.1');
+  paintPlayAlongBtn();
+  renderLesson();
+  renderBuild();
+}
+
+/** Tidy up after a Build run and keep the take. */
+async function finishBuildRun(run) {
+  const b = run.build;
+  const tr = Tone.getTransport();
+  if (b.d16 != null) tr.clear(b.d16);
+  const now = Tone.now();
+  for (const v of B.voices.values()) v.stop(now);
+  B.players.forEach((p) => { try { p.stop(); } catch { /* not started */ } p.dispose(); });
+  B.players = [];
+  B.liveDrum = 0;
+  band.setOn(S.bandOn);
+
+  if (b.kind === 'record') {
+    const t = b.track;
+    const toBeat = b.ended ? b.endBeat : Math.min(b.endBeat, Math.ceil(buildBeatNow(run) * 4) / 4);
+    if (t.part === 'voice') {
+      b.mic.rec.stop();
+      const blob = await b.mic.stopped;
+      b.mic.stream.getTracks().forEach((x) => x.stop());
+      if (b.t0 == null || toBeat <= b.startBeat) { toast('Nothing was recorded, so the track stayed as it was.'); renderBuild(); return; }
+      try {
+        const raw = Tone.getContext().rawContext;
+        const buffer = await raw.decodeAudioData(await blob.arrayBuffer());
+        const lat = (raw.outputLatency || 0) + (raw.baseLatency || 0) + 0.03;
+        B.audio.set(t.id, { buffer: new Tone.ToneAudioBuffer(buffer), beat: (b.mic.startCtx - lat - b.t0) / b.spb + b.startBeat });
+        t.events = [{ beat: b.startBeat, v: 1 }];
+        toast('Voice recorded. Press Play my song to hear it with everything.');
+      } catch (e) {
+        console.error(e);
+        toast('The voice recording couldn’t be read. Try again.');
+      }
+    } else if (b.t0 == null || toBeat <= b.startBeat || !b.take.some((e) => e.v != null && e.beat < toBeat)) {
+      toast('Nothing was recorded, so the track stayed as it was.');
+    } else {
+      t.events = mergeTake(t.events, b.take, b.startBeat, toBeat);
+      if (t.part !== 'drums') {
+        t.vib = mergeVib(t.vib, b.vib, b.startBeat, toBeat);
+        t.sound = { attack: engine.sound.attack, ring: engine.sound.ring, drive: engine.sound.drive, vibrato: engine.sound.vibrato };
+      }
+      saveBuild();
+      const n = Math.ceil((toBeat - b.startBeat) / 4);
+      toast(`${PARTS[t.part].label} recorded (${n} bar${n === 1 ? '' : 's'}). Pick the next track, or press Record again to redo it.`);
+    }
+  }
+  if (b.kind === 'mix' && b.mixRec) {
+    const res = await recorder.stop();
+    if (res) {
+      const a = $('#buildAudio');
+      a.src = res.url;
+      const dl = $('#buildDownload');
+      dl.href = res.url;
+      const name = songPreset().title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'song';
+      dl.download = `${name}-my-version.${res.ext}`;
+      dl.textContent = `Download song (.${res.ext})`;
+      $('#buildResult').hidden = false;
+    }
+  }
+  renderBuild();
+}
+
+function addTrack(part) {
+  const def = { bass: 'ebass', chords: 'nylon', notes: 'violin' }[part] || null;
+  const t = newTrack(part, def);
+  B.tracks.push(t);
+  saveBuild();
+  armTrack(t.id);
+}
+
+function buildBuildPanel() {
+  const list = $('#trackList');
+  list.addEventListener('click', (e) => {
+    const row = e.target.closest('.track');
+    if (!row) return;
+    const t = B.tracks.find((x) => x.id === row.dataset.id);
+    if (!t) return;
+    if (e.target.closest('.tr-mute')) {
+      t.mute = !t.mute;
+      B.voices.get(t.id)?.setVolume();
+      saveBuild();
+      renderBuild();
+      return;
+    }
+    if (e.target.closest('.tr-clear')) {
+      if (PA?.build) return;
+      t.events = [];
+      t.vib = [];
+      B.audio.delete(t.id);
+      saveBuild();
+      renderBuild();
+      toast(`${PARTS[t.part].label} cleared`);
+      return;
+    }
+    if (e.target.closest('.tr-del')) {
+      if (PA?.build) return;
+      B.tracks = B.tracks.filter((x) => x !== t);
+      B.voices.get(t.id)?.dispose();
+      B.voices.delete(t.id);
+      B.audio.delete(t.id);
+      if (B.armedId === t.id) B.armedId = B.tracks[0]?.id || null;
+      saveBuild();
+      armTrack(B.armedId);
+      return;
+    }
+    if (e.target.closest('input, select')) return;
+    armTrack(t.id);
+  });
+  list.addEventListener('input', (e) => {
+    const row = e.target.closest('.track');
+    const t = row && B.tracks.find((x) => x.id === row.dataset.id);
+    if (!t || !e.target.matches('.tr-vol')) return;
+    t.vol = Number(e.target.value);
+    B.voices.get(t.id)?.setVolume();
+    saveBuild();
+  });
+  list.addEventListener('change', (e) => {
+    const row = e.target.closest('.track');
+    const t = row && B.tracks.find((x) => x.id === row.dataset.id);
+    if (!t || !e.target.matches('.tr-inst')) return;
+    t.inst = e.target.value;
+    t.sound = null;
+    saveBuild();
+    if (t.id === B.armedId) syncLiveInstrument();
+    toast(`${PARTS[t.part].label}: ${INSTRUMENTS[t.inst].name}`);
+  });
+  $('#addTrackBtn').addEventListener('click', () => addTrack($('#addTrackSel').value));
+  $('#buildRecBtn').addEventListener('click', () => {
+    if (PA?.build?.kind === 'record') stopPlayAlong(false);
+    else startBuildRun('record');
+  });
+  $('#buildPlayBtn').addEventListener('click', () => {
+    if (PA?.build?.kind === 'play') stopPlayAlong(true);
+    else startBuildRun('play');
+  });
+  $('#buildMixBtn').addEventListener('click', () => {
+    if (PA?.build?.kind === 'mix') stopPlayAlong(true);
+    else startBuildRun('mix');
+  });
+  $('#guideChk').addEventListener('change', (e) => { S.buildGuide = e.target.checked; save(); });
 }
 
 // ---------------------------------------------------------------- keyboard
@@ -1005,6 +1576,7 @@ async function ensureEngine() {
   engine.setTempo(S.tempo);
   loadingMsg = '';
   updateClick();
+  if (B.active) syncLiveInstrument();
 }
 
 $('#startBtn').addEventListener('click', async () => {
@@ -1130,7 +1702,7 @@ function toast(msg) {
 function frame() {
   if (document.hidden) { requestAnimationFrame(frame); return; }
   const r = tracker.latest;
-  const playingDesc = current.notes.length ? current.desc : null;
+  const playingDesc = sounding() ? current.desc : null;
   const pickedDesc = !playingDesc && r.pick ? describeStep(r.pick) : null;
   const shown = playingDesc || pickedDesc;
   Object.assign(stage.state, {

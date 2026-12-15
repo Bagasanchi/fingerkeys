@@ -74,6 +74,7 @@
       <nav class="tabs" role="tablist">
         <button role="tab" class="tab on" data-tab="play" type="button">Play</button>
         <button role="tab" class="tab" data-tab="sound" type="button">Sound</button>
+        <button role="tab" class="tab" data-tab="build" type="button">Build a song</button>
         <button role="tab" class="tab" data-tab="record" type="button">Record &amp; loop</button>
       </nav>
 
@@ -240,6 +241,48 @@
         <button type="button" class="ghost small" id="resetSound">Reset sound</button>
       </div>
 
+      <!-- BUILD A SONG -->
+      <div class="tabpane" data-pane="build">
+        <div class="explain">
+          <p><b>Build the song one instrument at a time.</b> Pick a track, press Record, and play your part after the count of 4. Everything you recorded before plays along with you, so the song fills up track by track.</p>
+        </div>
+        <p class="song-now" id="buildSong"></p>
+        <div id="buildBody">
+          <div class="tracks" id="trackList"></div>
+          <div class="add-track">
+            <select id="addTrackSel" aria-label="Kind of track to add">
+              <option value="notes">Melody</option>
+              <option value="chords">Chords</option>
+              <option value="bass">Bass line</option>
+              <option value="drums">Drums</option>
+              <option value="voice">Your voice</option>
+            </select>
+            <button type="button" class="ghost small" id="addTrackBtn">Add a track</button>
+          </div>
+          <p class="hint build-hint" id="buildHint"></p>
+          <div class="field">
+            <label for="buildFromSel">Start from</label>
+            <select id="buildFromSel"></select>
+            <p class="hint">Recording from a later part keeps what you already have before it. Stop whenever you like: only the bars you played are replaced.</p>
+          </div>
+          <div class="build-actions">
+            <button type="button" class="rec-btn" id="buildRecBtn"><span class="rdot"></span><span id="buildRecLabel">Record</span></button>
+            <button type="button" class="primary" id="buildPlayBtn">Play my song</button>
+          </div>
+          <div class="field">
+            <label class="check"><input type="checkbox" id="guideChk" /> Guide band fills in drums and bass</label>
+            <p class="hint">The band's drums and bass drop out by themselves once you record your own. With no drums at all, you'll hear a click while recording.</p>
+          </div>
+          <button type="button" class="ghost small" id="buildMixBtn">Save the whole song as a sound file</button>
+          <div class="rec-result" id="buildResult" hidden>
+            <audio id="buildAudio" controls></audio>
+            <a class="primary" id="buildDownload" download>Download song</a>
+            <p class="hint">Saved only on this device until you download it.</p>
+          </div>
+          <p class="hint">Use headphones when you record, so the microphone and your ears hear only what they should. Tracks are kept in this browser for each song. Voice recordings last until you close the page, so save the song first.</p>
+        </div>
+      </div>
+
       <!-- RECORD & LOOP -->
       <div class="tabpane" data-pane="record">
         <div class="explain">
@@ -324,7 +367,7 @@
           <p>Hold keys <kbd>1</kbd>–<kbd>7</kbd>, or press and hold the pads under the video. Hold <kbd>Shift</kbd> for an octave up.</p>
         </div>
       </div>
-      <p class="fine">Piano: Salamander Grand Piano by Alexander Holm (CC BY 3.0). Hand tracking: Google MediaPipe.</p>
+      <p class="fine">Piano: Salamander Grand Piano by Alexander Holm (CC BY 3.0). Other instruments: FluidR3 GM sound font by Frank Wen (CC BY 3.0). The morin khuur is a synth model. Hand tracking: Google MediaPipe.</p>
     </div>
   </div>
 
