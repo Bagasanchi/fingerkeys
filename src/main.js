@@ -1001,6 +1001,8 @@ function loadBuild() {
       if (!t) saved.tracks.push(newTrack(d.part, d.inst, d.id));
       else if (!has(t) && t.part === d.part) { t.inst = d.inst; t.sound = null; }
     }
+    const order = (t) => { const i = setup.findIndex((d) => d.id === t.id); return i < 0 ? setup.length : i; };
+    saved.tracks.sort((a, b) => order(a) - order(b));
     saved.setup = id;
     try { localStorage.setItem(buildKey(id), JSON.stringify(saved)); } catch { /* storage full */ }
   }
