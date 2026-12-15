@@ -76,10 +76,11 @@ const GM = [
   ['steeldrums', 'Steel drums', 'Percussion', 'steel_drums', 3, 6, { ...PLUCK, ring: 0.35 }, 'Sunny island pans.'],
 ];
 
+// ?v=2: the first deploy had no sample files, and browsers cached that answer for a year.
 /** Sample files for one octave range, every third semitone (the sampler fills the gaps). */
 function sampleUrls(lo, hi) {
   const urls = {};
-  for (let o = lo; o <= hi; o++) for (const n of NOTE_NAMES) urls[n.replace('Eb', 'D#').replace('Gb', 'F#') + o] = `${n}${o}.mp3`;
+  for (let o = lo; o <= hi; o++) for (const n of NOTE_NAMES) urls[n.replace('Eb', 'D#').replace('Gb', 'F#') + o] = `${n}${o}.mp3?v=2`;
   return urls;
 }
 
