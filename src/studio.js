@@ -92,6 +92,7 @@ export class TrackVoice {
     this.voice = null;
     this.kit = null;
     this.held = [];
+    this.ringing = new Set();
   }
 
   async prepare() {
@@ -129,6 +130,24 @@ export class TrackVoice {
     this.held.forEach((n, i) => this.voice.triggerAttack(Tone.Frequency(n, 'midi').toNote(), time + (i * strumMs) / 1000, velocity));
   }
 
+  /** One guitar hit (see guitarHit in music.js). Strings ring until struck again or damped. */
+  hit(h, time, velocity = 0.52) {
+    if (!this.voice || !h) return;
+    h.notes.forEach((n, i) => {
+      const name = Tone.Frequency(n, 'midi').toNote();
+      const t = time + (i * h.spread) / 1000;
+      if (this.ringing.has(name)) this.voice.triggerRelease(name, t);
+      this.voice.triggerAttack(name, t, Math.min(1, velocity * h.gain * (h.gains?.[i] ?? 1)));
+      this.ringing.add(name);
+    });
+  }
+
+  /** Stop every ringing string (the chord changed or was let go). */
+  damp(time) {
+    for (const name of this.ringing) this.voice?.triggerRelease(name, time);
+    this.ringing.clear();
+  }
+
   /** Pick one note of a chord (a picked guitar), letting it ring for `ring` seconds. */
   pick(note, time, ring, velocity = 0.7) {
     if (!this.voice || note == null) return;
@@ -149,6 +168,7 @@ export class TrackVoice {
     if (this.voice) {
       this.voice.releaseAll(time);
       this.held = [];
+      this.ringing.clear();
     }
     this.vib.depth.cancelScheduledValues(0);
     this.vib.depth.value = 0;

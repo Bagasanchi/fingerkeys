@@ -45,9 +45,11 @@ test('f u full song: 40 bars, sections line up', async () => {
   assert.equal(flat.length, 39); // 39 chord changes, the last A rings out
   assert.deepEqual(flat.slice(0, 8), [1, 2, 3, 4, 1, 2, 3, 5]);
   assert.equal(flat.at(-1), 3);
-  assert.equal(sectionAt(fu, 0).section.name, 'Part 1');
-  assert.equal(sectionAt(fu, 8).section.name, 'Part 2');
-  assert.equal(sectionAt(fu, 38).section.name, 'Ending');
+  // Where each part starts in the recording, in bars.
+  for (const [bar, name] of [[0, 'Intro'], [4, 'Verse 1'], [12, 'Guitar break'], [16, 'Verse 2'], [24, 'Lead guitar'], [32, 'Quiet ending']]) {
+    assert.equal(sectionAt(fu, bar).section.name, name);
+    assert.equal(sectionAt(fu, bar).offset, 0);
+  }
   assert.equal(sectionAt(fu, 39), null);
 });
 
@@ -60,8 +62,7 @@ test('f u play-along bars: 40 bars, ends on A, can start from a part', async () 
   assert.equal(bars[38].kind, 'last');
   assert.equal(bars[38].step, 3);
   assert.equal(bars[39].kind, 'hold');
-  assert.equal(bars[7].fill, true);
-  const fromEnd = songBars(fu, 4).bars;
+  const fromEnd = songBars(fu, 5).bars;
   assert.equal(fromEnd.length, 8);
   assert.equal(fromEnd[0].chip, 32);
 });
@@ -84,12 +85,12 @@ test('f u preset: own sound and band setup', async () => {
   const { SONG_PRESETS } = await import('../src/music.js');
   const p = SONG_PRESETS.find((x) => x.id === 'fu');
   assert.equal(p.sound, 'fu');
-  assert.equal(p.instrument, 'eclean');
-  assert.equal(p.chordStyle, 'pick');
-  assert.equal(p.bandStyle, 'rock');
-  assert.deepEqual(p.tracks.map((t) => t.part), ['drums', 'bass', 'chords', 'notes', 'voice']);
+  assert.equal(p.tempo, 66);
+  assert.equal(p.instrument, 'steel');
+  assert.equal(p.chordStyle, 'strum');
+  assert.equal(p.bandStyle, 'guitar');
+  assert.deepEqual(p.tracks.map((t) => t.part), ['chords', 'notes', 'voice']);
   assert.equal(new Set(p.tracks.map((t) => t.id)).size, p.tracks.length);
-  assert.ok(p.sections.every((s) => [1, 2].includes(s.energy)));
 });
 
 test('f u voicings: open guitar shapes that hold the right chord tones', async () => {
@@ -132,4 +133,35 @@ test('right-hand chord shapes', async () => {
   assert.equal(shapeChord(parseChord('Bb'), 'inv1').name, 'Bb/D');
   assert.equal(shapeChord(c, null), c);
   assert.deepEqual(invertVoicing([48, 55, 60, 64], true), [48, 60, 64, 67]);
+});
+
+test('f u lines: notes fit their bars, in key, and only where the part plays', async () => {
+  const p = SONG_PRESETS.find((x) => x.id === 'fu');
+  const bars = (line) => Object.keys(p.lines[line]).map(Number);
+  assert.deepEqual(bars('lead'), [24, 25, 26, 27, 28, 29, 30, 31]);
+  assert.deepEqual(bars('voice'), [4, 5, 6, 7, 8, 9, 10, 11, 16, 17, 18, 19, 20, 21, 22, 23, 32, 33, 34, 35, 36, 37, 38]);
+  for (const line of Object.values(p.lines)) for (const bar of Object.values(line)) {
+    for (const [s, len, midi] of bar) {
+      assert.ok(s >= 0 && len > 0 && s + len <= 16);
+      assert.ok(midi >= 54 && midi <= 73);
+    }
+  }
+});
+
+test('guitar strum: the song rhythm, then single soft notes in the ending', async () => {
+  const { guitarHit, presetVoicing, sectionAt } = await import('../src/music.js');
+  const p = SONG_PRESETS.find((x) => x.id === 'fu');
+  const bm = presetVoicing(p, 'Bm');
+  const hits = (pos) => [...Array(16).keys()].filter((s) => guitarHit('strum', p, sectionAt(p, pos).section, 'Bm', bm, s));
+  assert.deepEqual(hits(0), [0, 4, 7, 9, 10, 12, 14]);
+  assert.deepEqual(hits(32), [0, 3, 5, 8]);
+  const loud = guitarHit('strum', p, sectionAt(p, 0).section, 'Bm', bm, 0);
+  assert.deepEqual(loud.notes, bm);
+  const soft = guitarHit('strum', p, sectionAt(p, 32).section, 'Bm', bm, 0, 5);
+  assert.deepEqual(soft.notes, [59, 71]); // an octave up, as asked
+  assert.ok(soft.gain < loud.gain);
+  // Songs without a strum of their own use the default one, and picking still works.
+  assert.ok(guitarHit('strum', { id: 'x' }, null, 'C', [48, 52, 55], 0));
+  assert.equal(guitarHit('pick', null, null, 'C', [48, 52, 55], 1).notes.length, 1);
+  assert.equal(guitarHit('strum', p, null, 'Bm', [], 0), null);
 });

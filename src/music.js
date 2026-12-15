@@ -164,6 +164,34 @@ export function voiceChord(chord, { octave, bass }) {
   return [...new Set(notes)];
 }
 
+// "f u": the lead guitar and the sung tune, as [sixteenth, length, MIDI note] for each bar.
+const FU_VERSE = [
+  [[0, 2, 64], [3, 4, 64], [8, 2, 64], [10, 3, 62], [14, 2, 59]],
+  [[0, 2, 64], [3, 2, 64], [5, 2, 66], [8, 2, 64], [10, 3, 62], [14, 1, 59], [15, 1, 62]],
+  [[0, 1, 62], [1, 2, 59], [3, 2, 62], [6, 1, 59], [7, 2, 62], [9, 3, 59], [14, 2, 62]],
+  [[0, 1, 64], [2, 5, 62], [7, 3, 59]],
+  [[0, 2, 64], [2, 1, 62], [3, 4, 64], [7, 1, 59], [8, 2, 64], [10, 1, 62], [11, 4, 64], [15, 1, 59]],
+  [[0, 2, 64], [2, 1, 62], [3, 1, 64], [5, 3, 59], [8, 2, 64], [10, 1, 62], [11, 1, 64], [12, 2, 66], [14, 1, 59], [15, 1, 62]],
+  [[0, 1, 62], [1, 2, 59], [3, 2, 62], [6, 1, 59], [7, 2, 62], [9, 3, 59], [14, 2, 59]],
+  [[0, 5, 62], [7, 4, 62], [11, 3, 59]],
+];
+const FU_LEAD = [
+  [[0, 1, 64], [1, 5, 66], [3, 3, 69], [6, 1, 64], [7, 4, 62], [11, 1, 59], [12, 2, 64], [14, 2, 62]],
+  [[0, 6, 61], [6, 2, 59], [8, 8, 57]],
+  [[1, 1, 54], [2, 1, 57], [3, 1, 59], [4, 1, 61], [5, 1, 69], [6, 1, 64], [7, 1, 62], [8, 2, 61], [10, 1, 61], [11, 1, 62], [12, 1, 64], [13, 1, 69], [14, 1, 71], [15, 1, 64]],
+  [[0, 8, 62], [10, 1, 69], [11, 1, 66], [12, 1, 64], [13, 1, 62], [14, 1, 59], [15, 1, 57]],
+  [[0, 2, 64], [2, 4, 66], [3, 3, 69], [6, 1, 64], [7, 4, 62], [11, 1, 59], [12, 2, 64], [14, 2, 62]],
+  [[0, 6, 61], [6, 2, 59], [8, 8, 57]],
+  [[1, 1, 54], [2, 1, 57], [3, 5, 59], [9, 1, 69], [10, 2, 71], [12, 1, 69], [13, 1, 71], [14, 2, 73]],
+  [[0, 1, 71], [1, 1, 69], [2, 1, 71], [3, 3, 72], [6, 1, 71], [7, 2, 69], [9, 2, 64], [11, 2, 69], [13, 1, 62], [14, 2, 59]],
+];
+/** Puts bars of a line at their place in the song: { bar: notes }. */
+const at = (from, bars) => Object.fromEntries(bars.map((b, k) => [from + k, b]));
+const FU_LINES = {
+  lead: at(24, FU_LEAD),
+  voice: { ...at(4, FU_VERSE), ...at(16, FU_VERSE), ...at(32, FU_VERSE.slice(0, 7)) },
+};
+
 /** Ready-made chord sets. Fingers 1..n map to slots in order.
  *  A preset can give `progression` (rows of finger numbers that repeat) or
  *  `sections` (a whole song, played once from start to end). */
@@ -176,42 +204,51 @@ export const SONG_PRESETS = [
   {
     id: 'fu',
     title: 'f u – mxrningstar (full song)',
-    key: 11, scale: 'minor', tempo: 65, mode: 'chords', sound: 'fu', instrument: 'eclean',
-    slots: ['Bm', 'F#m7', 'A', 'G', 'Em'],
-    // The song is a guitar band song (alternative / post-rock), so the chords
-    // are open guitar shapes, picked one string at a time in sixteenths.
-    chordStyle: 'pick',
+    key: 11, scale: 'minor', tempo: 66, mode: 'chords', sound: 'fu', instrument: 'steel',
+    slots: ['Bm', 'F#m', 'A', 'G', 'Em7'],
+    // Measured from the recording (see `source`). Barre shapes, low string first.
+    chordStyle: 'strum',
     voicings: {
       Bm: [47, 54, 59, 62, 66], // x24432
-      'F#m7': [42, 49, 52, 57, 61, 66], // 242222
+      'F#m': [42, 49, 54, 57, 61, 66], // 244222
       A: [45, 52, 57, 61, 64], // x02220
-      G: [43, 47, 50, 55, 62, 67], // 320033
-      Em: [40, 47, 52, 55, 59, 64], // 022000
+      G: [43, 50, 55, 59, 62, 67], // 355433
+      Em7: [40, 47, 52, 55, 62, 64], // 022030
     },
-    // The band plays it like a rock band that grows and falls back (see `energy`).
-    bandStyle: 'rock',
+    // How loud each string note is in the recording: strong low strings, softer middle.
+    noteGain: { 40: 1.8, 42: 1.7, 43: 1.6, 45: 1.8, 47: 1.9, 49: 1.6, 50: 0.5, 52: 0.75, 54: 0.65, 55: 0.6, 57: 1.15, 59: 1.35 },
+    // The one-bar strum: [sixteenth, how hard, which strings].
+    strum: [[0, 1, 'all'], [4, 0.9, 'all'], [7, 0.6, 'high'], [9, 0.4, 'high'], [10, 0.75, 'all'], [12, 1, 'all'], [14, 0.55, 'high']],
+    // The ending: low note and its octave together, then single notes left to ring.
+    pluck: {
+      Bm: [[0, [47, 59]], [3, [54]], [5, [62]], [8, [66]]],
+      'F#m': [[0, [42, 54]], [3, [57]], [5, [61]], [8, [66]]],
+      A: [[0, [45, 57]], [3, [61]], [5, [64]], [8, [69]]],
+      G: [[0, [43, 55]], [3, [59]], [5, [62]], [8, [67]]],
+    },
+    // No drums and no bass in this song: a second guitar takes the lead instead.
+    bandStyle: 'guitar',
+    leadInstrument: 'steel',
+    lines: FU_LINES,
     // Build a song opens with this band, ready to record track by track.
-    setupVer: 2,
+    setupVer: 3,
     tracks: [
-      { id: 'drums', part: 'drums', inst: null },
-      { id: 'bass', part: 'bass', inst: 'ebass' },
-      { id: 'chords', part: 'chords', inst: 'eclean' },
-      { id: 'lead', part: 'notes', inst: 'distortion' },
+      { id: 'chords', part: 'chords', inst: 'steel' },
+      { id: 'lead', part: 'notes', inst: 'steel' },
       { id: 'voice', part: 'voice', inst: null },
     ],
     estimate: 'estimate',
-    // The whole song: 10 rounds of four chords, one chord per bar (40 bars, about 2:28 at 65 BPM).
-    // Odd rounds end on G, even rounds on Em, and the last round stops on A.
-    // energy: 1 = light drums and long bass notes, 2 = the full band.
+    // 40 bars, one chord per bar. The ending slows down and is played softly.
     sections: [
-      { name: 'Part 1', time: '0:00', energy: 1, rows: [[1, 2, 3, 4], [1, 2, 3, 5]] },
-      { name: 'Part 2', time: '0:30', energy: 2, rows: [[1, 2, 3, 4], [1, 2, 3, 5]] },
-      { name: 'Part 3', time: '0:59', energy: 1, rows: [[1, 2, 3, 4], [1, 2, 3, 5]] },
-      { name: 'Part 4', time: '1:29', energy: 2, rows: [[1, 2, 3, 4], [1, 2, 3, 5]] },
-      { name: 'Ending', time: '1:58', energy: 1, bars: 8, rows: [[1, 2, 3, 4], [1, 2, 3]], hold: 'Let the last A ring out to finish.' },
+      { name: 'Intro', time: '0:00', rows: [[1, 2, 3, 4]] },
+      { name: 'Verse 1', time: '0:15', rows: [[1, 2, 3, 5], [1, 2, 3, 4]] },
+      { name: 'Guitar break', time: '0:44', rows: [[1, 2, 3, 5]] },
+      { name: 'Verse 2', time: '0:58', rows: [[1, 2, 3, 4], [1, 2, 3, 5]] },
+      { name: 'Lead guitar', time: '1:27', gain: 1.1, rows: [[1, 2, 3, 4], [1, 2, 3, 5]] },
+      { name: 'Quiet ending', time: '1:56', tempo: 58.5, gain: 0.75, style: 'pluck', bars: 8, rows: [[1, 2, 3, 4], [1, 2, 3]], hold: 'Let the last A ring out to finish.' },
     ],
-    help: 'The whole song, start to end: one chord per bar at a slow 65 BPM. Hold a chord and it is picked note by note in time, like the guitar in the song. Each part is 8 bars. The green chip is the chord to play next. Tap any chip to jump there.',
-    source: 'Estimate: chords and bar counts from Chordify’s auto-detected chart, which matches the song’s 2:29 length. The song is tagged alternative and post-rock, so the chords use open guitar shapes, picked in sixteenths, and the band grows and falls back. Which parts are loud is a guess. Check by ear against the song.',
+    help: 'The whole song, start to end: one chord per bar at 66 BPM. Hold a chord and it is strummed in the song’s own rhythm. In the quiet ending it slows down and plays single ringing notes. Press Play along to hear the lead guitar and the vocal melody too. The green chip is the chord to play next. Tap any chip to jump there.',
+    source: 'Measured from the official recording with audio software: tempo, sections, strum rhythm, chord notes, lead guitar and vocal melody. There are no drums or bass in the song. Nobody has checked it by ear, and slides and bends are simplified.',
   },
   {
     id: 'creep',
@@ -270,6 +307,40 @@ export function pickNote(notes, s) {
   const i = PICK_PATTERN[((s % 16) + 16) % 16];
   if (i < 0) return notes[notes.length - 1];
   return notes[Math.min(i, notes.length - 1)];
+}
+
+/** A one-bar guitar strum for songs without their own: down, down, up, up, down, up. */
+export const DEFAULT_STRUM = [[0, 1, 'all'], [4, 0.85, 'all'], [6, 0.6, 'high'], [10, 0.6, 'high'], [12, 0.85, 'all'], [14, 0.6, 'high']];
+
+/**
+ * What a guitar plays on sixteenth `s` of the bar while a chord is held:
+ * { notes, gain, ring (sixteenths, or null = until struck again), spread (ms between strings) },
+ * or null for nothing.
+ * style 'pick' = one note every sixteenth, 'strum' = the song's strum.
+ * `gains` is how loud each note is next to the others, if the song says so.
+ * A section can set its own style ('pluck' = the preset's single-note pattern) and gain.
+ */
+export function guitarHit(style, p, section, chordName, notes, s, octave = 4) {
+  if (!notes?.length) return null;
+  s = ((s % 16) + 16) % 16;
+  if (style === 'pick') return { notes: [pickNote(notes, s)], gain: s % 8 === 0 ? 1 : s % 2 ? 0.72 : 0.85, ring: 3, spread: 0 };
+  const level = section?.gain ?? 1;
+  const up = 12 * (octave - 4);
+  const gainsOf = (ns) => ns.map((n) => p?.noteGain?.[n - up] ?? 1);
+  const pluck = section?.style === 'pluck' && p?.pluck?.[chordName];
+  if (pluck) {
+    const hit = pluck.find(([at16]) => at16 === s);
+    if (!hit) return null;
+    const plucked = hit[1].map((n) => n + up);
+    return { notes: plucked, gains: gainsOf(plucked), gain: level, ring: null, spread: 0 };
+  }
+  const pattern = p?.strum || DEFAULT_STRUM;
+  const i = pattern.findIndex(([at16]) => at16 === s);
+  if (i < 0) return null;
+  const [, gain, strings] = pattern[i];
+  // Light strums catch only the top strings, played upwards. The low ones keep ringing.
+  const picked = strings === 'high' ? notes.slice(-3).reverse() : notes;
+  return { notes: picked, gains: gainsOf(picked), gain: gain * level, ring: null, spread: strings === 'high' ? 8 : 12 };
 }
 
 /** A preset's own chord shape for a chord, moved by whole octaves (4 = as written). */

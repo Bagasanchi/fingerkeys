@@ -28,7 +28,7 @@ export const SOUND_PRESETS = {
   nightdrive: { label: 'Late night', hint: 'Dark and spacey with a slow echo. Great for sad songs.', ...DEFAULT_SOUND, touch: 0.55, brightness: 0.38, room: 0.62, ring: 0.75, echo: 0.22, echoRepeats: 0.4, echoSpeed: '4n', shimmer: 0.15 },
   dreamy: { label: 'Dreamy', hint: 'Wobbly, washy and floating.', ...DEFAULT_SOUND, brightness: 0.5, room: 0.78, ring: 0.85, echo: 0.3, echoRepeats: 0.5, shimmer: 0.45 },
   lofi: { label: 'Lo-fi tape', hint: 'Warm, muffled and a bit worn, like an old cassette.', ...DEFAULT_SOUND, brightness: 0.3, warmth: 0.45, shimmer: 0.5, room: 0.3, body: 0.65 },
-  fu: { label: 'f u (mxrningstar)', hint: 'Clean electric guitar, picked, with a ringing dotted echo and a wide room, like a slow post-rock song.', ...DEFAULT_SOUND, touch: 0.5, brightness: 0.46, room: 0.6, ring: 0.85, echo: 0.2, echoRepeats: 0.38, echoSpeed: '8n.', shimmer: 0.15, warmth: 0.25, body: 0.55 },
+  fu: { label: 'f u (mxrningstar)', hint: 'Warm, close acoustic guitar with a full low end, matched to the recording.', ...DEFAULT_SOUND, touch: 0.32, brightness: 0.65, room: 0.16, ring: 0.28, body: 0.95 },
   hall: { label: 'Concert hall', hint: 'Huge space with long, ringing notes.', ...DEFAULT_SOUND, brightness: 0.62, room: 0.88, ring: 0.8 },
 };
 
@@ -61,7 +61,9 @@ export class SoundEngine {
     this.warmthNode = new Tone.Distortion({ distortion: 0.3, oversample: '2x', wet: 0 });
     this.chorus = new Tone.Chorus({ frequency: 0.9, delayTime: 4, depth: 0.6, spread: 120, wet: 0 }).start();
     this.filter = new Tone.Filter({ type: 'lowpass', frequency: 12000, rolloff: -12, Q: 0.3 });
-    this.eq = new Tone.EQ3({ low: 0, mid: 0, high: 0, lowFrequency: 220, highFrequency: 3200 });
+    // Shelf filters, not Tone.EQ3: its bands cancel where they meet and cut a hole near 220–330 Hz.
+    this.lowShelf = new Tone.Filter({ type: 'lowshelf', frequency: 220, gain: 0 });
+    this.highShelf = new Tone.Filter({ type: 'highshelf', frequency: 3200, gain: 0 });
     this.delay = new Tone.FeedbackDelay({ delayTime: 0.3, feedback: 0.35, wet: 0 });
     this.reverb = new Tone.Reverb({ decay: 3, preDelay: 0.02, wet: 0.3 });
     this.comp = new Tone.Compressor({ threshold: -18, ratio: 3, attack: 0.01, release: 0.2 });
@@ -70,7 +72,7 @@ export class SoundEngine {
     this.waveform = new Tone.Waveform(512);
     this.meter = new Tone.Meter({ smoothing: 0.85 });
 
-    Tone.connectSeries(this.driveNode, this.vib, this.warmthNode, this.chorus, this.filter, this.eq, this.delay, this.reverb, this.comp, this.limiter, this.master);
+    Tone.connectSeries(this.driveNode, this.vib, this.warmthNode, this.chorus, this.filter, this.lowShelf, this.highShelf, this.delay, this.reverb, this.comp, this.limiter, this.master);
     this.master.connect(Tone.getDestination());
     this.master.connect(this.waveform);
     this.master.connect(this.meter);
@@ -139,9 +141,9 @@ export class SoundEngine {
     if (has('volume')) this.master.volume.rampTo(s.volume <= 0.01 ? -Infinity : lerp(-30, 6, s.volume), 0.05);
     if (has('brightness')) {
       this.filter.frequency.rampTo(this.baseCutoff() * Math.pow(2, (this.tilt || 0) * 1.6), 0.05);
-      this.eq.high.value = lerp(-6, 4, s.brightness);
+      this.highShelf.gain.value = lerp(-6, 4, s.brightness);
     }
-    if (has('body')) this.eq.low.value = lerp(-8, 8, s.body);
+    if (has('body')) this.lowShelf.gain.value = lerp(-8, 8, s.body);
     if (has('warmth')) {
       this.warmthNode.wet.value = lerp(0, 0.55, s.warmth);
       this.warmthNode.distortion = lerp(0.1, 0.5, s.warmth);

@@ -153,8 +153,12 @@
           </div>
           <button type="button" class="primary pa-btn" id="playAlongBtn">Play along</button>
           <div class="field">
-            <label class="check"><input type="checkbox" id="bandChk" /> Band plays (drums and bass)</label>
+            <label class="check"><input type="checkbox" id="bandChk" /> Band plays (<span id="bandWhat">drums and bass</span>)</label>
             <p class="hint">Turn it off to practise with just a click and the guide.</p>
+          </div>
+          <div class="field" id="melodyField" hidden>
+            <label class="check"><input type="checkbox" id="melodyChk" /> Melody guide (the tune that is sung)</label>
+            <p class="hint">A soft tone plays the singer’s notes, so you can sing along or learn the tune.</p>
           </div>
           <div class="field slider" data-k="bandVol"></div>
         </div>
@@ -194,9 +198,10 @@
             <label>How chords play</label>
             <div class="seg" id="chordStyleSeg">
               <button type="button" data-v="hold">Held</button>
-              <button type="button" data-v="pick">Picked like a guitar</button>
+              <button type="button" data-v="pick">Picked</button>
+              <button type="button" data-v="strum">Strummed</button>
             </div>
-            <p class="hint">Picked plays a held chord one note at a time, in time with the band, the way a guitarist picks.</p>
+            <p class="hint">Strummed plays a held chord in a guitar rhythm (the song’s own, if it has one). Picked plays a held chord one note at a time, in time with the band, the way a guitarist picks.</p>
           </div>
           <div class="field slider" data-k="strum"></div>
         </div>

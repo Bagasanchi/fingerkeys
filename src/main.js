@@ -6,7 +6,7 @@ import { Stage, STEP_COLORS } from './stage.js';
 import { Recorder, Looper } from './recorder.js';
 import { Band } from './band.js';
 import {
-  KEY_ROOTS, SCALES, presetRows, sectionAt, songBars, noteForStep, diatonicChord, parseChord, voiceChord, usesFlats, pcName, pickNote, presetVoicing, shapeChord, invertVoicing, CHORD_SHAPES,
+  KEY_ROOTS, SCALES, presetRows, sectionAt, songBars, noteForStep, diatonicChord, parseChord, voiceChord, usesFlats, pcName, pickNote, guitarHit, presetVoicing, shapeChord, invertVoicing, CHORD_SHAPES,
 } from './music.js';
 import { ALL_PRESETS, SONGS, searchPresets } from './songs.js';
 import { BEATS, PARTS, DEFAULT_TRACKS, newTrack, snap16, stateAt, eventsIn, mergeTake, mergeVib, filledBars, TrackVoice } from './studio.js';
@@ -20,7 +20,7 @@ const defaults = {
   mode: 'notes', song: 'scale', custom: 'Am F C G', rootPc: 0, scaleId: 'major', octave: 4,
   bass: true, sevenths: false, strum: 0.15, hands: 'two', swap: false, instrument: 'piano', handVib: true, vibSense: 0.5, camId: '', camFlips: {}, lite: false, heightVol: false, tiltTone: true,
   sound: { ...DEFAULT_SOUND }, soundPreset: 'grand', recKind: 'video', voice: true, mic: 0.5, snap: true,
-  tempo: 80, click: false, chordStyle: 'hold', bandOn: true, bandVol: 0.6, practice: 1, buildGuide: true, guide: true,
+  tempo: 80, click: false, chordStyle: 'hold', bandOn: true, melodyOn: true, bandVol: 0.6, practice: 1, buildGuide: true, guide: true,
 };
 let S = { ...defaults };
 try {
@@ -182,7 +182,7 @@ function setPlaying(step, octShift, gain, shape = null) {
   }
   buildCapture(d.notes);
   const opts = { strumMs: strumMs(), gain };
-  if (picking()) startPicking(d.notes, gain);
+  if (picking()) startPicking(d, gain, octShift);
   else engine.noteOn(d.notes, opts);
   looper.capture('on', d.notes, opts);
   current = { key, notes: d.notes, step, desc: d };
@@ -190,28 +190,46 @@ function setPlaying(step, octShift, gain, shape = null) {
   renderPadStates();
 }
 
-// ---------------------------------------------------------------- picked chords
-// "Picked like a guitar": a held chord is played one note at a time on the
-// sixteenth-note grid (low note first, then up and down), in time with the band.
-let pick = null; // { notes, gain, id, clock, next, s }
+// ---------------------------------------------------------------- picked and strummed chords
+// A held chord is played like a guitar on the sixteenth-note grid, in time with
+// the band: one note at a time ("pick") or in the song's strum ("strum").
+let pick = null; // { notes, chord, section, gain, id, clock, first, ringing }
 
-function picking() { return liveMode() === 'chords' && S.chordStyle === 'pick'; }
+function picking() { return liveMode() === 'chords' && S.chordStyle !== 'hold'; }
 
-function pickOne(notes, s, time, gain) {
-  const n = pickNote(notes, s);
-  if (n == null || !engine.live?.loaded) return;
-  const name = Tone.Frequency(n, 'midi').toNote();
-  const accent = s % 8 === 0 ? 1 : s % 2 ? 0.72 : 0.85;
-  engine.live.triggerAttack(name, time, engine.velocity(gain * accent));
-  engine.live.triggerRelease(name, time + Tone.Time('16n').toSeconds() * 3);
+/** The part of the song being played, if the song has parts. */
+function playingSection(run) {
+  const p = songPreset();
+  if (PA && PA.bar >= 0) return p.sections?.[PA.bars[PA.bar].section] ?? null;
+  return run.section;
 }
 
-function startPicking(notes, gain) {
+/** A part can have its own tempo (a slower ending, say). */
+function sectionTempo(sec) { return sec?.tempo ?? S.tempo; }
+
+function pickOne(run, s, time) {
+  if (!engine.live?.loaded) return;
+  const h = guitarHit(S.chordStyle, songPreset(), playingSection(run), run.chord, run.notes, s, run.octave);
+  if (!h) return;
+  h.notes.forEach((n, i) => {
+    const name = Tone.Frequency(n, 'midi').toNote();
+    const t = time + (i * h.spread) / 1000;
+    if (run.ringing.has(name)) engine.live.triggerRelease(name, t);
+    engine.live.triggerAttack(name, t, engine.velocity(run.gain * h.gain * (h.gains?.[i] ?? 1)));
+    if (h.ring) engine.live.triggerRelease(name, t + Tone.Time('16n').toSeconds() * h.ring);
+    else run.ringing.add(name);
+  });
+}
+
+function startPicking(d, gain, octShift) {
   const tr = Tone.getTransport();
-  const run = { notes, gain, id: null, clock: null, first: Tone.now() };
+  const run = {
+    notes: d.notes, chord: d.label, octave: S.octave + octShift, gain, id: null, clock: null, first: Tone.now(), ringing: new Set(),
+    section: sectionAt(songPreset(), songPos)?.section ?? null,
+  };
   pick = run;
-  // The low note sounds right away, so the chord answers your hand at once.
-  pickOne(notes, 0, run.first, gain);
+  // The first note or strum sounds right away, so the chord answers your hand at once.
+  pickOne(run, 0, run.first);
   const step = () => Tone.Time('16n').toSeconds();
   if (tr.state === 'started') {
     const ppq = tr.PPQ / 4;
@@ -220,15 +238,16 @@ function startPicking(notes, gain) {
       if (pick !== run) return;
       if (time - run.first < step() * 0.6) return; // too close to the first note
       const s = Math.round(tr.getTicksAtTime(time) / ppq);
-      pickOne(run.notes, s, time, run.gain);
+      pickOne(run, s, time);
     }, '16n', `${start}i`);
   } else {
     let s = 1;
+    const tempo = sectionTempo(run.section);
     run.clock = new Tone.Clock((time) => {
       if (pick !== run) return;
-      pickOne(run.notes, s++, time, run.gain);
-    }, (S.tempo * 4) / 60);
-    run.clock.start(run.first + 60 / (S.tempo * 4));
+      pickOne(run, s++, time);
+    }, (tempo * 4) / 60);
+    run.clock.start(run.first + 60 / (tempo * 4));
   }
 }
 
@@ -238,6 +257,7 @@ function stopPicking() {
   pick = null;
   if (run.id != null) Tone.getTransport().clear(run.id);
   if (run.clock) { run.clock.stop(); run.clock.dispose(); }
+  for (const name of run.ringing) engine.live?.triggerRelease(name, Tone.now());
 }
 
 function songFlow() {
@@ -684,7 +704,9 @@ function markSection(p, box) {
 
 function applySong(id) {
   stopPlayAlong(true);
+  const before = songPreset();
   S.song = id;
+  S.songSetup = setupKey(id);
   songPos = 0;
   const p = songPreset();
   const changes = [];
@@ -698,7 +720,13 @@ function applySong(id) {
   if (p.id === 'custom' && S.mode !== 'chords') { S.mode = 'chords'; }
   if (p.instrument && S.instrument !== p.instrument) { pickInstrument(p.instrument, true); changes.push(INSTRUMENTS[p.instrument].name); }
   if (p.sound) { applySoundPreset(p.sound, true); changes.push(SOUND_PRESETS[p.sound].label + ' sound'); }
-  if (p.chordStyle && S.chordStyle !== p.chordStyle) { S.chordStyle = p.chordStyle; paintChordStyle(); changes.push(p.chordStyle === 'pick' ? 'chords picked like a guitar' : 'chords held'); }
+  // A song's own way of playing chords goes away again with the song.
+  const style = p.chordStyle || (before?.chordStyle ? 'hold' : null);
+  if (style && S.chordStyle !== style) {
+    S.chordStyle = style;
+    paintChordStyle();
+    changes.push({ pick: 'chords picked like a guitar', strum: 'chords strummed like a guitar', hold: 'chords held' }[style]);
+  }
   paintMode();
   musicChanged();
   loadBuild();
@@ -760,9 +788,10 @@ function buildPanel() {
   $('#speedSel').addEventListener('change', (e) => {
     S.practice = Number(e.target.value);
     save();
-    if (PA) Tone.getTransport().bpm.value = S.tempo * S.practice;
+    if (PA && !PA.build) Tone.getTransport().bpm.value = sectionTempo(songPreset().sections?.[PA.bars[Math.max(0, PA.bar)].section]) * S.practice;
   });
-  $('#bandChk').addEventListener('change', (e) => { S.bandOn = e.target.checked; band.setOn(S.bandOn); save(); });
+  $('#bandChk').addEventListener('change', (e) => { S.bandOn = e.target.checked; band.setOn(S.bandOn); $('#melodyChk').disabled = !S.bandOn; save(); });
+  $('#melodyChk').addEventListener('change', (e) => { S.melodyOn = e.target.checked; save(); });
   $('#octDown').addEventListener('click', () => shiftOctave(-1));
   $('#octUp').addEventListener('click', () => shiftOctave(1));
   $('#bassChk').addEventListener('change', (e) => { S.bass = e.target.checked; musicChanged(); });
@@ -1016,6 +1045,10 @@ function paintPlayAlong() {
   sel.disabled = !p.sections;
   $('#speedSel').value = String(S.practice);
   $('#bandChk').checked = S.bandOn;
+  $('#bandWhat').textContent = p.bandStyle === 'guitar' ? 'lead guitar, no drums in this song' : 'drums and bass';
+  $('#melodyField').hidden = !p.lines?.voice;
+  $('#melodyChk').checked = S.melodyOn;
+  $('#melodyChk').disabled = !S.bandOn;
   paintPlayAlongBtn();
 }
 
@@ -1081,7 +1114,20 @@ function renderLesson() {
 /** How the band plays a bar of this song: its style and how full that part is. */
 function bandFeel(p, bar) {
   if (!p?.bandStyle) return {};
-  return { style: p.bandStyle, energy: p.sections?.[bar.section]?.energy ?? 2 };
+  return { style: p.bandStyle };
+}
+
+/** Plays the song's written lines for one bar: the lead guitar and the sung tune. */
+function playLines(p, bar, time, q, { lead = true, voice = true } = {}) {
+  if (!p?.lines || bar.kind === 'hold') return;
+  if (lead) band.playLine('lead', p.lines.lead?.[bar.chip], time, q, 1);
+  if (voice && S.melodyOn) band.playLine('voice', p.lines.voice?.[bar.chip], time, q, p.sections?.[bar.section]?.gain ?? 1);
+}
+
+/** Loads the lead guitar, if this song has one. The song still plays without it. */
+async function prepareLines(p) {
+  if (!p.leadInstrument) return;
+  try { await band.prepareLead(p.leadInstrument); } catch (e) { console.warn(e); toast('The lead guitar didn’t load, so you’ll hear the song without it.'); }
 }
 
 async function startPlayAlong() {
@@ -1094,11 +1140,15 @@ async function startPlayAlong() {
   const from = p.sections ? Number($('#startPartSel').value || 0) : 0;
   const { bars, loop } = songBars(p, from);
   if (!bars.length) return;
+  await prepareLines(p);
+  if (PA || songPreset() !== p) return; // pressed twice, or another song picked, while loading
   const tr = Tone.getTransport();
-  tr.bpm.value = S.tempo * S.practice;
+  const bpmOf = (bar) => sectionTempo(p.sections?.[bar.section]) * S.practice;
+  tr.bpm.value = bpmOf(bars[0]);
   const run = { bars, loop, bar: -1, half: false, beat: -1, tick: 0, hits: new Set(), id: null };
   PA = run;
-  const q = () => Tone.Time('4n').toSeconds();
+  let beatLen = 60 / bpmOf(bars[0]);
+  const q = () => beatLen;
   const draw = (fn, time) => Tone.getDraw().schedule(() => { if (PA === run) fn(); }, time);
   run.id = tr.scheduleRepeat((time) => {
     if (PA !== run) return;
@@ -1117,9 +1167,15 @@ async function startPlayAlong() {
       b %= run.bars.length;
     }
     const bar = run.bars[b];
+    const bpm = bpmOf(bar);
+    if (Math.abs(60 / bpm - beatLen) > 1e-6) tr.bpm.setValueAtTime(bpm, time);
+    beatLen = 60 / bpm;
     const chord = slotChords()?.[bar.step - 1];
     const second = bar.second && slotChords()?.[bar.second.step - 1];
-    if (band.on) band.playBar(time, chord, { kind: bar.kind, fill: bar.fill, second, ...bandFeel(p, bar) });
+    if (band.on) {
+      band.playBar(time, chord, { kind: bar.kind, fill: bar.fill, second, ...bandFeel(p, bar) });
+      playLines(p, bar, time, beatLen);
+    }
     for (let k = 0; k < 4; k++) {
       if (!band.on) engine.tick(time + k * q(), k === 0);
       draw(() => {
@@ -1438,6 +1494,7 @@ async function startBuildRun(kind) {
   const full = songBars(p, 0).bars;
   const { bars } = songBars(p, from);
   if (!bars.length) return;
+  await prepareLines(p);
   const offset = full.length - bars.length;
   const startBeat = offset * 4;
 
@@ -1501,9 +1558,10 @@ async function startBuildRun(kind) {
     const chord = slotChords()?.[bar.step - 1];
     const second = bar.second && slotChords()?.[bar.second.step - 1];
 
-    const drums = !partCovered('drums', run);
+    const drums = !partCovered('drums', run) && p.bandStyle !== 'guitar';
     const bassOn = !partCovered('bass', run);
-    if (S.buildGuide && (drums || bassOn)) band.playBar(time, chord, { kind: bar.kind, fill: bar.fill, second, drums, bass: bassOn, ...bandFeel(songPreset(), bar) });
+    if (S.buildGuide && (drums || bassOn)) band.playBar(time, chord, { kind: bar.kind, fill: bar.fill, second, drums, bass: bassOn, ...bandFeel(p, bar) });
+    if (S.buildGuide) playLines(p, bar, time, q, { lead: !partCovered('notes', run), voice: !B.tracks.some((t) => t.part === 'voice' && !t.mute && trackHas(t)) });
     // A click to keep time while recording, when no drums are playing.
     const otherDrums = B.tracks.some((t) => t.part === 'drums' && t !== track && !t.mute && trackHas(t));
     if (kind === 'record' && !otherDrums && !(S.buildGuide && drums)) for (let k = 0; k < 4; k++) engine.tick(time + k * q, k === 0);
@@ -1537,6 +1595,17 @@ async function startBuildRun(kind) {
         for (let s = 0; s < 16; s++) {
           const notes = stateAt(t.events, lo + s / 4);
           if (notes) v.pick(pickNote(notes, s), time + (s * q) / 4, (q / 4) * 3, s % 8 === 0 ? 0.8 : 0.62);
+        }
+        continue;
+      }
+      if (t.part === 'chords' && S.chordStyle === 'strum') {
+        for (let s = 0; s < 16; s++) {
+          const notes = stateAt(t.events, lo + s / 4);
+          const at16 = time + (s * q) / 4;
+          const key = notes?.join() ?? '';
+          if (key !== v.strumKey) { v.damp(at16); v.strumKey = key; }
+          const asWritten = key === (chord && presetVoicing(p, chord.name, S.octave)?.join());
+          if (notes) v.hit(guitarHit('strum', p, p.sections?.[bar.section], asWritten ? chord.name : null, notes, s, S.octave), at16);
         }
         continue;
       }
@@ -2039,6 +2108,8 @@ function frame() {
 }
 
 buildPanel();
+// The chosen song's setup was improved since the last visit: bring it in once.
+if (songPreset().setupVer && S.songSetup !== setupKey(S.song)) applySong(S.song);
 renderPads();
 renderProgression();
 requestAnimationFrame(frame);

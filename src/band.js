@@ -1,7 +1,7 @@
 // A small backing band (drums and bass) made from synthesizers, so it sounds
 // original and needs no extra downloads. It plays one bar at a time; the song
 // runner in main.js tells it which chord each bar is.
-import { Tone } from './audio.js';
+import { Tone, INSTRUMENTS } from './audio.js';
 
 const lerp = (a, b, t) => a + (b - a) * t;
 
@@ -45,6 +45,14 @@ export class Band {
       volume: -6,
     }).connect(this.bus);
 
+    // A soft whistle-like tone for the sung tune.
+    this.guide = new Tone.Synth({
+      oscillator: { type: 'triangle' }, portamento: 0.03,
+      envelope: { attack: 0.03, decay: 0.2, sustain: 0.6, release: 0.18 }, volume: -7,
+    }).connect(room);
+    this.room = room;
+    this.lead = null;
+
     this.ready = true;
     this.applyVolume();
   }
@@ -56,6 +64,28 @@ export class Band {
     if (!this.ready) return;
     this.bus.mute = !this.on || this.volume <= 0.001;
     this.bus.volume.rampTo(lerp(-30, 0, this.volume), 0.05);
+  }
+
+  /** Gets the lead instrument's samples ready for songs that have a lead line. */
+  async prepareLead(id) {
+    const inst = INSTRUMENTS[id];
+    if (!inst || this.leadId === id) return;
+    await inst.load();
+    this.lead?.dispose();
+    this.lead = inst.createVoice();
+    this.lead.release = 0.25;
+    this.lead.connect(this.room);
+    this.leadId = id;
+  }
+
+  /** Plays one bar of a written line ('lead' or 'voice'). q = seconds per beat. */
+  playLine(which, notes, time, q, gain = 1) {
+    const inst = which === 'lead' ? this.lead : this.guide;
+    if (!this.ready || !inst || !notes) return;
+    for (const [s, len, midi] of notes) {
+      const f = Tone.Frequency(midi, 'midi').toNote();
+      inst.triggerAttackRelease(f, ((len * q) / 4) * 0.95, time + (s * q) / 4, gain);
+    }
   }
 
   /** Low bass note (MIDI) for a chord: its bass or root, between A1 and G#2. */
@@ -70,8 +100,9 @@ export class Band {
    * kind: 'groove' (normal), 'last' (one hit, let it ring), 'hold' (silent bar).
    * second: the chord for beats 3 and 4, if it changes halfway.
    */
-  playBar(time, chord, { kind = 'groove', fill = false, second = null, drums = true, bass = true, style = null, energy = 2 } = {}) {
+  playBar(time, chord, { kind = 'groove', fill = false, second = null, drums = true, bass = true, style = null } = {}) {
     if (!this.ready || !chord) return;
+    if (style === 'guitar') return; // no drums or bass in this song
     const q = Tone.Time('4n').toSeconds();
     const e = q / 2;
     const s = q / 4;
@@ -85,56 +116,8 @@ export class Band {
       if (bass) this.bass.triggerAttackRelease(root, q * 7, time, 0.85);
       return;
     }
-    if (style === 'rock') {
-      if (drums) this.rockDrums(time, fill, energy);
-      if (bass) this.rockBass(time, chord, second, energy);
-      return;
-    }
     if (drums) this.drumBar(time, fill);
     if (bass) this.bassBar(time, root, fifth, octave, second);
-  }
-
-  /**
-   * A slow rock band that grows and falls back.
-   * energy 1: kick on 1, a soft snare on 3, soft eighth hats.
-   * energy 2: the full beat, snare on 2 and 4, sixteenth hats.
-   */
-  rockDrums(time, fill, energy) {
-    const q = Tone.Time('4n').toSeconds();
-    const s = q / 4;
-    if (energy <= 1) {
-      this.kick.triggerAttackRelease('C1', '8n', time, 0.8);
-      this.snare.triggerAttackRelease('16n', time + 2 * q, 0.4);
-      this.snareBody.triggerAttackRelease('G2', '16n', time + 2 * q, 0.5);
-      for (let i = 0; i < 8; i++) this.hat.triggerAttackRelease('32n', time + i * 2 * s, i % 2 ? 0.25 : 0.45);
-      if (fill) for (let k = 0; k < 4; k++) this.snare.triggerAttackRelease('32n', time + 3 * q + k * s, 0.3 + k * 0.12);
-      return;
-    }
-    this.kick.triggerAttackRelease('C1', '8n', time, 1);
-    this.kick.triggerAttackRelease('C1', '8n', time + q + 2 * s, 0.6);
-    this.kick.triggerAttackRelease('C1', '8n', time + 2 * q, 0.9);
-    this.kick.triggerAttackRelease('C1', '8n', time + 3 * q + 2 * s, 0.55);
-    for (const b of [1, 3]) {
-      this.snare.triggerAttackRelease('16n', time + b * q, 1);
-      this.snareBody.triggerAttackRelease('G2', '16n', time + b * q, 0.9);
-    }
-    for (let i = 0; i < 16; i++) this.hat.triggerAttackRelease('32n', time + i * s, i % 4 === 0 ? 0.8 : i % 2 ? 0.3 : 0.55);
-    if (fill) for (let k = 1; k < 4; k++) this.snare.triggerAttackRelease('32n', time + 3 * q + k * s, 0.5 + k * 0.15);
-  }
-
-  /** Rock bass: long root notes when it's light, steady eighths when it's full. */
-  rockBass(time, chord, second, energy) {
-    const q = Tone.Time('4n').toSeconds();
-    const e = q / 2;
-    const rootOf = (c) => Tone.Frequency(Band.bassMidi(c), 'midi');
-    const a = rootOf(chord);
-    const b = second ? rootOf(second) : a;
-    if (energy <= 1) {
-      this.bass.triggerAttackRelease(a, q * 1.9, time, 0.85);
-      this.bass.triggerAttackRelease(b, q * 1.9, time + 2 * q, second ? 0.85 : 0.7);
-      return;
-    }
-    for (let i = 0; i < 8; i++) this.bass.triggerAttackRelease(i < 4 ? a : b, e * 0.85, time + i * e, i % 2 ? 0.7 : 0.9);
   }
 
   drumBar(time, fill) {
@@ -179,5 +162,7 @@ export class Band {
   stop() {
     if (!this.ready) return;
     this.bass.triggerRelease();
+    this.guide.triggerRelease();
+    this.lead?.releaseAll();
   }
 }
