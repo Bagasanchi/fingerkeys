@@ -79,3 +79,12 @@ test('Creep full song: 90 bars of G B C Cm, ends on a held G', async () => {
   assert.equal(sectionAt(creep, 20).section.name, 'Chorus 1');
   assert.equal(presetRows(creep).flat().length, 89);
 });
+
+test('f u preset: own sound and band setup', async () => {
+  const { SONG_PRESETS } = await import('../src/music.js');
+  const p = SONG_PRESETS.find((x) => x.id === 'fu');
+  assert.equal(p.sound, 'fu');
+  assert.equal(p.instrument, 'piano');
+  assert.deepEqual(p.tracks.map((t) => t.part), ['drums', 'bass', 'chords', 'chords', 'notes', 'voice']);
+  assert.equal(new Set(p.tracks.map((t) => t.id)).size, p.tracks.length);
+});

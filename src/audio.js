@@ -28,6 +28,7 @@ export const SOUND_PRESETS = {
   nightdrive: { label: 'Late night', hint: 'Dark and spacey with a slow echo. Great for sad songs.', ...DEFAULT_SOUND, touch: 0.55, brightness: 0.38, room: 0.62, ring: 0.75, echo: 0.22, echoRepeats: 0.4, echoSpeed: '4n', shimmer: 0.15 },
   dreamy: { label: 'Dreamy', hint: 'Wobbly, washy and floating.', ...DEFAULT_SOUND, brightness: 0.5, room: 0.78, ring: 0.85, echo: 0.3, echoRepeats: 0.5, shimmer: 0.45 },
   lofi: { label: 'Lo-fi tape', hint: 'Warm, muffled and a bit worn, like an old cassette.', ...DEFAULT_SOUND, brightness: 0.3, warmth: 0.45, shimmer: 0.5, room: 0.3, body: 0.65 },
+  fu: { label: 'f u (mxrningstar)', hint: 'Soft, dark piano with a slow echo and a little tape warmth, made to sit close to the recording.', ...DEFAULT_SOUND, touch: 0.5, brightness: 0.34, room: 0.55, ring: 0.8, echo: 0.18, echoRepeats: 0.35, echoSpeed: '4n', shimmer: 0.2, warmth: 0.3, body: 0.62 },
   hall: { label: 'Concert hall', hint: 'Huge space with long, ringing notes.', ...DEFAULT_SOUND, brightness: 0.62, room: 0.88, ring: 0.8 },
 };
 

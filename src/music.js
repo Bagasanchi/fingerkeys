@@ -176,8 +176,17 @@ export const SONG_PRESETS = [
   {
     id: 'fu',
     title: 'f u – mxrningstar (full song)',
-    key: 11, scale: 'minor', tempo: 65, mode: 'chords', sound: 'nightdrive',
+    key: 11, scale: 'minor', tempo: 65, mode: 'chords', sound: 'fu', instrument: 'piano',
     slots: ['Bm', 'F#m7', 'A', 'G', 'Em'],
+    // Build a song opens with this band, ready to record track by track.
+    tracks: [
+      { id: 'drums', part: 'drums', inst: null },
+      { id: 'bass', part: 'bass', inst: 'synthbass' },
+      { id: 'chords', part: 'chords', inst: 'piano' },
+      { id: 'pad', part: 'chords', inst: 'pad' },
+      { id: 'melody', part: 'notes', inst: 'eclean' },
+      { id: 'voice', part: 'voice', inst: null },
+    ],
     estimate: 'estimate',
     // The whole song: 10 rounds of four chords, one chord per bar (40 bars, about 2:28 at 65 BPM).
     // Odd rounds end on G, even rounds on Em, and the last round stops on A.
