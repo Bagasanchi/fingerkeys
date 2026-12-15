@@ -164,7 +164,9 @@ export function voiceChord(chord, { octave, bass }) {
   return [...new Set(notes)];
 }
 
-/** Ready-made chord sets. Fingers 1..n map to slots in order. */
+/** Ready-made chord sets. Fingers 1..n map to slots in order.
+ *  A preset can give `progression` (rows of finger numbers that repeat) or
+ *  `sections` (a whole song, played once from start to end). */
 export const SONG_PRESETS = [
   {
     id: 'scale',
@@ -173,12 +175,20 @@ export const SONG_PRESETS = [
   },
   {
     id: 'fu',
-    title: 'f u – mxrningstar',
+    title: 'f u – mxrningstar (full song)',
     key: 11, scale: 'minor', tempo: 65, mode: 'chords', sound: 'nightdrive',
     slots: ['Bm', 'F#m7', 'A', 'G', 'Em'],
-    progression: [[1, 2, 3, 4], [1, 2, 3, 5]],
-    help: 'Play 1 → 2 → 3 → 4, then 1 → 2 → 3 → 5, one chord per bar at a slow 65 BPM.',
-    source: 'Chords from Chordify’s auto-detected chart (Bm, F#m7, A, G, Em). Check them by ear against the song.',
+    // The whole song: 10 rounds of four chords, one chord per bar (40 bars, about 2:28 at 65 BPM).
+    // Odd rounds end on G, even rounds on Em, and the last round stops on A.
+    sections: [
+      { name: 'Part 1', time: '0:00', rows: [[1, 2, 3, 4], [1, 2, 3, 5]] },
+      { name: 'Part 2', time: '0:30', rows: [[1, 2, 3, 4], [1, 2, 3, 5]] },
+      { name: 'Part 3', time: '0:59', rows: [[1, 2, 3, 4], [1, 2, 3, 5]] },
+      { name: 'Part 4', time: '1:29', rows: [[1, 2, 3, 4], [1, 2, 3, 5]] },
+      { name: 'Ending', time: '1:58', bars: 8, rows: [[1, 2, 3, 4], [1, 2, 3]], hold: 'Let the last A ring for two bars.' },
+    ],
+    help: 'The whole song, start to end: one chord per bar at a slow 65 BPM. Each part is 8 bars. The green chip is the chord to play next. Tap any chip to jump there.',
+    source: 'Chords and bar counts from Chordify’s auto-detected chart, which matches the song’s 2:29 length. The chart has no section names, so the parts are just 8-bar blocks with rough start times. Check by ear against the song.',
   },
   {
     id: 'pop4',
@@ -202,3 +212,21 @@ export const SONG_PRESETS = [
     help: 'Type up to 7 chords separated by spaces. Finger 1 plays the first one, and so on.',
   },
 ];
+
+/** Rows to show and follow for a preset, whether it uses sections or a plain progression. */
+export function presetRows(p) {
+  if (p.sections) return p.sections.flatMap((sec) => sec.rows);
+  return p.progression || null;
+}
+
+/** Which section a position in the flattened song falls in. */
+export function sectionAt(p, pos) {
+  if (!p.sections) return null;
+  let i = 0;
+  for (let k = 0; k < p.sections.length; k++) {
+    const n = p.sections[k].rows.flat().length;
+    if (pos < i + n) return { index: k, section: p.sections[k], offset: pos - i, length: n };
+    i += n;
+  }
+  return null;
+}

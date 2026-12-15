@@ -4,7 +4,7 @@ import { decideStep } from './fingers.js';
 import { Stage, STEP_COLORS } from './stage.js';
 import { Recorder, Looper } from './recorder.js';
 import {
-  KEY_ROOTS, SCALES, SONG_PRESETS, noteForStep, diatonicChord, parseChord, voiceChord, usesFlats, pcName,
+  KEY_ROOTS, SCALES, SONG_PRESETS, presetRows, sectionAt, noteForStep, diatonicChord, parseChord, voiceChord, usesFlats, pcName,
 } from './music.js';
 
 const $ = (s) => document.querySelector(s);
@@ -125,10 +125,16 @@ function setPlaying(step, octShift, gain) {
   renderPadStates();
 }
 
-function advanceSong(step) {
+function songFlow() {
   const p = songPreset();
-  if (!p.progression || S.mode !== 'chords') return;
-  const flat = p.progression.flat();
+  if (S.mode !== 'chords') return null;
+  const rows = presetRows(p);
+  return rows ? rows.flat() : null;
+}
+
+function advanceSong(step) {
+  const flat = songFlow();
+  if (!flat) return;
   if (flat[songPos % flat.length] === step) {
     songPos = (songPos + 1) % flat.length;
     renderProgression();
@@ -136,10 +142,15 @@ function advanceSong(step) {
 }
 
 function nextSongStep() {
-  const p = songPreset();
-  if (!p.progression || S.mode !== 'chords') return 0;
-  const flat = p.progression.flat();
-  return flat[songPos % flat.length];
+  const flat = songFlow();
+  return flat ? flat[songPos % flat.length] : 0;
+}
+
+function sectionText() {
+  const sec = sectionAt(songPreset(), songPos);
+  if (!sec) return '';
+  const atEnd = sec.index === songPreset().sections.length - 1 && sec.offset === sec.length - 1;
+  return ` · ${sec.section.name}${atEnd && sec.section.hold ? ', last chord' : ''}`;
 }
 
 // Called every camera frame.
@@ -219,7 +230,7 @@ function hintText() {
   const pickSide = S.swap ? 'right' : 'left';
   const playSide = S.swap ? 'left' : 'right';
   const next = nextSongStep();
-  const nextTxt = next ? ` · next: <b>${FINGER_LABELS[next - 1].split(' ')[0]}</b> (${describeStep(next)?.label})` : '';
+  const nextTxt = next ? ` · next: <b>${FINGER_LABELS[next - 1].split(' ')[0]}</b> (${describeStep(next)?.label})${sectionText()}` : '';
   if (current.notes.length) {
     return `Playing <b>${current.desc.label}</b>${nextTxt || (S.hands === 'two' && !manual ? ` · make a fist with your ${playSide} hand to stop` : '')}`;
   }
@@ -395,18 +406,33 @@ function paintPlayPanel() {
 function renderProgression() {
   const p = songPreset();
   const box = $('#progression');
-  if (!p.progression || S.mode !== 'chords') {
+  const rows = presetRows(p);
+  if (!rows || S.mode !== 'chords') {
     box.hidden = true;
     return;
   }
   box.hidden = false;
   const slots = slotChords();
   let i = 0;
-  box.innerHTML = p.progression.map((row) => `<div class="prog-row">${row.map((s) => {
-    const html = `<span class="chip ${i === songPos ? 'now' : ''}"><small>${s}</small>${slots[s - 1]?.name || '?'}</span>`;
+  const chip = (s) => {
+    const html = `<button type="button" class="chip ${i === songPos ? 'now' : ''}${i < songPos && p.sections ? ' done' : ''}" data-pos="${i}"><small>${s}</small>${slots[s - 1]?.name || '?'}</button>`;
     i++;
     return html;
-  }).join('<span class="arrow">→</span>')}</div>`).join('');
+  };
+  const rowHtml = (row) => `<div class="prog-row">${row.map(chip).join('<span class="arrow">→</span>')}</div>`;
+  if (p.sections) {
+    const cur = sectionAt(p, songPos);
+    box.innerHTML = p.sections.map((sec, k) => {
+      const bars = sec.bars ?? sec.rows.flat().length;
+      return `<div class="prog-sec ${cur && cur.index === k ? 'on' : ''}">
+        <div class="sec-head"><b>${sec.name}</b><span>${sec.time} · ${bars} bars</span></div>
+        ${sec.rows.map(rowHtml).join('')}
+        ${sec.hold ? `<p class="hint">${sec.hold}</p>` : ''}
+      </div>`;
+    }).join('') + `<button type="button" class="ghost small" id="songRestart">Back to the start</button>`;
+  } else {
+    box.innerHTML = rows.map(rowHtml).join('');
+  }
 }
 
 function applySong(id) {
@@ -454,6 +480,15 @@ function buildPanel() {
   $('#scaleSel').innerHTML = Object.entries(SCALES).map(([id, s]) => `<option value="${id}">${s.label}</option>`).join('');
   $('#scaleSel').addEventListener('change', (e) => { S.scaleId = e.target.value; musicChanged(); });
 
+  $('#progression').addEventListener('click', (e) => {
+    const t = e.target.closest('button');
+    if (!t) return;
+    if (t.id === 'songRestart') songPos = 0;
+    else if (t.dataset.pos != null) songPos = Number(t.dataset.pos);
+    else return;
+    renderProgression();
+    lastHint = null;
+  });
   $('#octDown').addEventListener('click', () => shiftOctave(-1));
   $('#octUp').addEventListener('click', () => shiftOctave(1));
   $('#bassChk').addEventListener('change', (e) => { S.bass = e.target.checked; musicChanged(); });

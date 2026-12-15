@@ -37,3 +37,16 @@ test('voicing keeps chords in a window with a low bass', () => {
 test('song preset chords all parse', () => {
   for (const p of SONG_PRESETS) if (p.slots) for (const s of p.slots) assert.ok(parseChord(s), s);
 });
+
+test('f u full song: 40 bars, sections line up', async () => {
+  const { SONG_PRESETS, presetRows, sectionAt } = await import('../src/music.js');
+  const fu = SONG_PRESETS.find((p) => p.id === 'fu');
+  const flat = presetRows(fu).flat();
+  assert.equal(flat.length, 39); // 39 chord changes, the last A rings for 2 bars
+  assert.deepEqual(flat.slice(0, 8), [1, 2, 3, 4, 1, 2, 3, 5]);
+  assert.equal(flat.at(-1), 3);
+  assert.equal(sectionAt(fu, 0).section.name, 'Part 1');
+  assert.equal(sectionAt(fu, 8).section.name, 'Part 2');
+  assert.equal(sectionAt(fu, 38).section.name, 'Ending');
+  assert.equal(sectionAt(fu, 39), null);
+});
