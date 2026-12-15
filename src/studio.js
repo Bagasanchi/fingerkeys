@@ -129,6 +129,16 @@ export class TrackVoice {
     this.held.forEach((n, i) => this.voice.triggerAttack(Tone.Frequency(n, 'midi').toNote(), time + (i * strumMs) / 1000, velocity));
   }
 
+  /** Pick one note of a chord (a picked guitar), letting it ring for `ring` seconds. */
+  pick(note, time, ring, velocity = 0.7) {
+    if (!this.voice || note == null) return;
+    for (const n of this.held) this.voice.triggerRelease(Tone.Frequency(n, 'midi').toNote(), time);
+    this.held = [];
+    const name = Tone.Frequency(note, 'midi').toNote();
+    this.voice.triggerAttack(name, time, velocity);
+    this.voice.triggerRelease(name, time + ring);
+  }
+
   vibrato(depth, rate, time) {
     const d = vibratoDepth(this.steadyVib || 0, depth);
     this.vib.depth.setValueAtTime(d, time);

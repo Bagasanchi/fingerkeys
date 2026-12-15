@@ -176,29 +176,42 @@ export const SONG_PRESETS = [
   {
     id: 'fu',
     title: 'f u – mxrningstar (full song)',
-    key: 11, scale: 'minor', tempo: 65, mode: 'chords', sound: 'fu', instrument: 'piano',
+    key: 11, scale: 'minor', tempo: 65, mode: 'chords', sound: 'fu', instrument: 'eclean',
     slots: ['Bm', 'F#m7', 'A', 'G', 'Em'],
+    // The song is a guitar band song (alternative / post-rock), so the chords
+    // are open guitar shapes, picked one string at a time in sixteenths.
+    chordStyle: 'pick',
+    voicings: {
+      Bm: [47, 54, 59, 62, 66], // x24432
+      'F#m7': [42, 49, 52, 57, 61, 66], // 242222
+      A: [45, 52, 57, 61, 64], // x02220
+      G: [43, 47, 50, 55, 62, 67], // 320033
+      Em: [40, 47, 52, 55, 59, 64], // 022000
+    },
+    // The band plays it like a rock band that grows and falls back (see `energy`).
+    bandStyle: 'rock',
     // Build a song opens with this band, ready to record track by track.
+    setupVer: 2,
     tracks: [
       { id: 'drums', part: 'drums', inst: null },
-      { id: 'bass', part: 'bass', inst: 'synthbass' },
-      { id: 'chords', part: 'chords', inst: 'piano' },
-      { id: 'pad', part: 'chords', inst: 'pad' },
-      { id: 'melody', part: 'notes', inst: 'eclean' },
+      { id: 'bass', part: 'bass', inst: 'ebass' },
+      { id: 'chords', part: 'chords', inst: 'eclean' },
+      { id: 'lead', part: 'notes', inst: 'distortion' },
       { id: 'voice', part: 'voice', inst: null },
     ],
     estimate: 'estimate',
     // The whole song: 10 rounds of four chords, one chord per bar (40 bars, about 2:28 at 65 BPM).
     // Odd rounds end on G, even rounds on Em, and the last round stops on A.
+    // energy: 1 = light drums and long bass notes, 2 = the full band.
     sections: [
-      { name: 'Part 1', time: '0:00', rows: [[1, 2, 3, 4], [1, 2, 3, 5]] },
-      { name: 'Part 2', time: '0:30', rows: [[1, 2, 3, 4], [1, 2, 3, 5]] },
-      { name: 'Part 3', time: '0:59', rows: [[1, 2, 3, 4], [1, 2, 3, 5]] },
-      { name: 'Part 4', time: '1:29', rows: [[1, 2, 3, 4], [1, 2, 3, 5]] },
-      { name: 'Ending', time: '1:58', bars: 8, rows: [[1, 2, 3, 4], [1, 2, 3]], hold: 'Let the last A ring out to finish.' },
+      { name: 'Part 1', time: '0:00', energy: 1, rows: [[1, 2, 3, 4], [1, 2, 3, 5]] },
+      { name: 'Part 2', time: '0:30', energy: 2, rows: [[1, 2, 3, 4], [1, 2, 3, 5]] },
+      { name: 'Part 3', time: '0:59', energy: 1, rows: [[1, 2, 3, 4], [1, 2, 3, 5]] },
+      { name: 'Part 4', time: '1:29', energy: 2, rows: [[1, 2, 3, 4], [1, 2, 3, 5]] },
+      { name: 'Ending', time: '1:58', energy: 1, bars: 8, rows: [[1, 2, 3, 4], [1, 2, 3]], hold: 'Let the last A ring out to finish.' },
     ],
-    help: 'The whole song, start to end: one chord per bar at a slow 65 BPM. Each part is 8 bars. The green chip is the chord to play next. Tap any chip to jump there.',
-    source: 'Estimate: chords and bar counts from Chordify’s auto-detected chart, which matches the song’s 2:29 length. The chart has no section names, so the parts are just 8-bar blocks with rough start times. Check by ear against the song.',
+    help: 'The whole song, start to end: one chord per bar at a slow 65 BPM. Hold a chord and it is picked note by note in time, like the guitar in the song. Each part is 8 bars. The green chip is the chord to play next. Tap any chip to jump there.',
+    source: 'Estimate: chords and bar counts from Chordify’s auto-detected chart, which matches the song’s 2:29 length. The song is tagged alternative and post-rock, so the chords use open guitar shapes, picked in sixteenths, and the band grows and falls back. Which parts are loud is a guess. Check by ear against the song.',
   },
   {
     id: 'creep',
@@ -243,6 +256,27 @@ export const SONG_PRESETS = [
     help: 'Type up to 7 chords separated by spaces. Finger 1 plays the first one, and so on.',
   },
 ];
+
+/**
+ * Picking pattern for one bar of sixteenths, as places in the chord shape
+ * (0 = lowest string). -1 = the top note. Low note first, then up and down
+ * the upper strings, like a picked guitar.
+ */
+export const PICK_PATTERN = [0, 2, 3, 4, -1, 4, 3, 2, 1, 2, 3, 4, -1, 4, 3, 2];
+
+/** The note to pick on sixteenth `s` of the bar, from a chord's notes (low to high). */
+export function pickNote(notes, s) {
+  if (!notes?.length) return null;
+  const i = PICK_PATTERN[((s % 16) + 16) % 16];
+  if (i < 0) return notes[notes.length - 1];
+  return notes[Math.min(i, notes.length - 1)];
+}
+
+/** A preset's own chord shape for a chord, moved by whole octaves (4 = as written). */
+export function presetVoicing(p, chordName, octave = 4) {
+  const v = p?.voicings?.[chordName];
+  return v ? v.map((n) => n + 12 * (octave - 4)) : null;
+}
 
 /** Rows to show and follow for a preset, whether it uses sections or a plain progression. */
 export function presetRows(p) {

@@ -84,7 +84,37 @@ test('f u preset: own sound and band setup', async () => {
   const { SONG_PRESETS } = await import('../src/music.js');
   const p = SONG_PRESETS.find((x) => x.id === 'fu');
   assert.equal(p.sound, 'fu');
-  assert.equal(p.instrument, 'piano');
-  assert.deepEqual(p.tracks.map((t) => t.part), ['drums', 'bass', 'chords', 'chords', 'notes', 'voice']);
+  assert.equal(p.instrument, 'eclean');
+  assert.equal(p.chordStyle, 'pick');
+  assert.equal(p.bandStyle, 'rock');
+  assert.deepEqual(p.tracks.map((t) => t.part), ['drums', 'bass', 'chords', 'notes', 'voice']);
   assert.equal(new Set(p.tracks.map((t) => t.id)).size, p.tracks.length);
+  assert.ok(p.sections.every((s) => [1, 2].includes(s.energy)));
+});
+
+test('f u voicings: open guitar shapes that hold the right chord tones', async () => {
+  const { SONG_PRESETS, presetVoicing, parseChord } = await import('../src/music.js');
+  const p = SONG_PRESETS.find((x) => x.id === 'fu');
+  for (const name of p.slots) {
+    const c = parseChord(name);
+    const v = presetVoicing(p, c.name);
+    assert.ok(v, name);
+    const pcs = new Set(c.intervals.map((iv) => (c.rootPc + iv) % 12));
+    for (const n of v) assert.ok(pcs.has(n % 12), `${name}: ${n}`);
+    assert.equal(v[0] % 12, c.rootPc, `${name} has its root at the bottom`);
+    assert.deepEqual([...v].sort((a, b) => a - b), v);
+  }
+  assert.deepEqual(presetVoicing(p, 'Bm', 5), presetVoicing(p, 'Bm').map((n) => n + 12));
+  assert.equal(presetVoicing(p, 'C'), null);
+});
+
+test('picking pattern starts low and stays in the chord', async () => {
+  const { pickNote, PICK_PATTERN } = await import('../src/music.js');
+  assert.equal(PICK_PATTERN.length, 16);
+  const bm = [47, 54, 59, 62, 66];
+  assert.equal(pickNote(bm, 0), 47);
+  assert.equal(pickNote(bm, 4), 66);
+  for (let s = 0; s < 32; s++) assert.ok(bm.includes(pickNote(bm, s)));
+  assert.equal(pickNote([60, 64], 3), 64);
+  assert.equal(pickNote([], 0), null);
 });

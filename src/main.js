@@ -6,7 +6,7 @@ import { Stage, STEP_COLORS } from './stage.js';
 import { Recorder, Looper } from './recorder.js';
 import { Band } from './band.js';
 import {
-  KEY_ROOTS, SCALES, presetRows, sectionAt, songBars, noteForStep, diatonicChord, parseChord, voiceChord, usesFlats, pcName,
+  KEY_ROOTS, SCALES, presetRows, sectionAt, songBars, noteForStep, diatonicChord, parseChord, voiceChord, usesFlats, pcName, pickNote, presetVoicing,
 } from './music.js';
 import { ALL_PRESETS, SONGS, searchPresets } from './songs.js';
 import { BEATS, PARTS, DEFAULT_TRACKS, newTrack, snap16, stateAt, eventsIn, mergeTake, mergeVib, filledBars, TrackVoice } from './studio.js';
@@ -20,7 +20,7 @@ const defaults = {
   mode: 'notes', song: 'scale', custom: 'Am F C G', rootPc: 0, scaleId: 'major', octave: 4,
   bass: true, sevenths: false, strum: 0.15, hands: 'two', swap: false, instrument: 'piano', handVib: true, vibSense: 0.5, camId: '', camFlips: {}, lite: false, heightVol: false, tiltTone: true,
   sound: { ...DEFAULT_SOUND }, soundPreset: 'grand', recKind: 'video', voice: true, mic: 0.5, snap: true,
-  tempo: 80, click: false, bandOn: true, bandVol: 0.6, practice: 1, buildGuide: true,
+  tempo: 80, click: false, chordStyle: 'hold', bandOn: true, bandVol: 0.6, practice: 1, buildGuide: true,
 };
 let S = { ...defaults };
 try {
@@ -109,7 +109,7 @@ function describeStep(step, octShift = 0, modeOverride = null) {
       chord = diatonicChord(step, { rootPc: S.rootPc, scaleId: S.scaleId, sevenths: S.sevenths });
     }
     return {
-      notes: voiceChord(chord, { octave: S.octave + octShift, bass: S.bass }),
+      notes: presetVoicing(songPreset(), chord.name, S.octave + octShift) || voiceChord(chord, { octave: S.octave + octShift, bass: S.bass }),
       label: chord.name,
       sub: chord.roman || `finger ${step}`,
       color,
@@ -135,6 +135,7 @@ function strumMs() { return liveMode() === 'chords' ? Math.round(S.strum * 120) 
 function setPlaying(step, octShift, gain) {
   const key = step ? `${step}|${octShift}|${settingsVer}` : null;
   if (key === current.key) return;
+  stopPicking();
   if (current.notes.length) {
     engine.noteOff(current.notes);
     looper.capture('off', current.notes);
@@ -163,11 +164,62 @@ function setPlaying(step, octShift, gain) {
   }
   buildCapture(d.notes);
   const opts = { strumMs: strumMs(), gain };
-  engine.noteOn(d.notes, opts);
+  if (picking()) startPicking(d.notes, gain);
+  else engine.noteOn(d.notes, opts);
   looper.capture('on', d.notes, opts);
   current = { key, notes: d.notes, step, desc: d };
   advanceSong(step);
   renderPadStates();
+}
+
+// ---------------------------------------------------------------- picked chords
+// "Picked like a guitar": a held chord is played one note at a time on the
+// sixteenth-note grid (low note first, then up and down), in time with the band.
+let pick = null; // { notes, gain, id, clock, next, s }
+
+function picking() { return liveMode() === 'chords' && S.chordStyle === 'pick'; }
+
+function pickOne(notes, s, time, gain) {
+  const n = pickNote(notes, s);
+  if (n == null || !engine.live?.loaded) return;
+  const name = Tone.Frequency(n, 'midi').toNote();
+  const accent = s % 8 === 0 ? 1 : s % 2 ? 0.72 : 0.85;
+  engine.live.triggerAttack(name, time, engine.velocity(gain * accent));
+  engine.live.triggerRelease(name, time + Tone.Time('16n').toSeconds() * 3);
+}
+
+function startPicking(notes, gain) {
+  const tr = Tone.getTransport();
+  const run = { notes, gain, id: null, clock: null, first: Tone.now() };
+  pick = run;
+  // The low note sounds right away, so the chord answers your hand at once.
+  pickOne(notes, 0, run.first, gain);
+  const step = () => Tone.Time('16n').toSeconds();
+  if (tr.state === 'started') {
+    const ppq = tr.PPQ / 4;
+    const start = Math.ceil((tr.ticks + 1) / ppq) * ppq;
+    run.id = tr.scheduleRepeat((time) => {
+      if (pick !== run) return;
+      if (time - run.first < step() * 0.6) return; // too close to the first note
+      const s = Math.round(tr.getTicksAtTime(time) / ppq);
+      pickOne(run.notes, s, time, run.gain);
+    }, '16n', `${start}i`);
+  } else {
+    let s = 1;
+    run.clock = new Tone.Clock((time) => {
+      if (pick !== run) return;
+      pickOne(run.notes, s++, time, run.gain);
+    }, (S.tempo * 4) / 60);
+    run.clock.start(run.first + 60 / (S.tempo * 4));
+  }
+}
+
+function stopPicking() {
+  if (!pick) return;
+  const run = pick;
+  pick = null;
+  if (run.id != null) Tone.getTransport().clear(run.id);
+  if (run.clock) { run.clock.stop(); run.clock.dispose(); }
 }
 
 function songFlow() {
@@ -589,6 +641,7 @@ function applySong(id) {
   if (p.id === 'custom' && S.mode !== 'chords') { S.mode = 'chords'; }
   if (p.instrument && S.instrument !== p.instrument) { pickInstrument(p.instrument, true); changes.push(INSTRUMENTS[p.instrument].name); }
   if (p.sound) { applySoundPreset(p.sound, true); changes.push(SOUND_PRESETS[p.sound].label + ' sound'); }
+  if (p.chordStyle && S.chordStyle !== p.chordStyle) { S.chordStyle = p.chordStyle; paintChordStyle(); changes.push(p.chordStyle === 'pick' ? 'chords picked like a guitar' : 'chords held'); }
   paintMode();
   musicChanged();
   loadBuild();
@@ -597,6 +650,7 @@ function applySong(id) {
 }
 
 let paintMode = () => {};
+let paintChordStyle = () => {};
 let paintRecKind = () => {};
 
 function buildPanel() {
@@ -609,6 +663,7 @@ function buildPanel() {
   buildBuildPanel();
 
   paintMode = seg('#modeSeg', 'mode', musicChanged);
+  paintChordStyle = seg('#chordStyleSeg', 'chordStyle', musicChanged);
   seg('#handSeg', 'hands', () => { paintPlayPanel(); });
   paintRecKind = seg('#recKindSeg', 'recKind');
 
@@ -898,6 +953,12 @@ function renderLesson() {
     : `bar ${PA.bar + 1}`;
 }
 
+/** How the band plays a bar of this song: its style and how full that part is. */
+function bandFeel(p, bar) {
+  if (!p?.bandStyle) return {};
+  return { style: p.bandStyle, energy: p.sections?.[bar.section]?.energy ?? 2 };
+}
+
 async function startPlayAlong() {
   if (!started) { toast('Turn on the camera first, or choose “No camera”, then press Play along.'); return; }
   await Tone.start();
@@ -933,7 +994,7 @@ async function startPlayAlong() {
     const bar = run.bars[b];
     const chord = slotChords()?.[bar.step - 1];
     const second = bar.second && slotChords()?.[bar.second.step - 1];
-    if (band.on) band.playBar(time, chord, { kind: bar.kind, fill: bar.fill, second });
+    if (band.on) band.playBar(time, chord, { kind: bar.kind, fill: bar.fill, second, ...bandFeel(p, bar) });
     for (let k = 0; k < 4; k++) {
       if (!band.on) engine.tick(time + k * q(), k === 0);
       draw(() => {
@@ -982,6 +1043,11 @@ function stopPlayAlong(quiet) {
 // B is declared near PA, at the top.
 
 function buildKey(id) { return `fingerkeys:build:${id}`; }
+/** Marks which version of a song's band setup a saved song has taken in. */
+function setupKey(id) {
+  const p = presetById.get(id);
+  return p?.setupVer ? `${id}:${p.setupVer}` : id;
+}
 
 function loadBuild() {
   const id = S.song;
@@ -994,8 +1060,11 @@ function loadBuild() {
   // A song with its own band setup is brought in once: tracks that are still
   // empty take its instruments, and its missing tracks are added. Takes are kept.
   const setup = songPreset().tracks;
-  if (setup && saved?.tracks?.length && saved.setup !== id) {
+  const setupId = setupKey(id);
+  if (setup && saved?.tracks?.length && saved.setup !== setupId) {
     const has = (t) => (t.events || []).some((e) => e.v != null);
+    // Empty tracks that the new setup no longer has go; tracks with takes stay.
+    saved.tracks = saved.tracks.filter((t) => setup.some((d) => d.id === t.id) || has(t) || t.part === 'voice');
     for (const d of setup) {
       const t = saved.tracks.find((x) => x.id === d.id);
       if (!t) saved.tracks.push(newTrack(d.part, d.inst, d.id));
@@ -1003,7 +1072,7 @@ function loadBuild() {
     }
     const order = (t) => { const i = setup.findIndex((d) => d.id === t.id); return i < 0 ? setup.length : i; };
     saved.tracks.sort((a, b) => order(a) - order(b));
-    saved.setup = id;
+    saved.setup = setupId;
     try { localStorage.setItem(buildKey(id), JSON.stringify(saved)); } catch { /* storage full */ }
   }
   if (saved?.tracks?.length) {
@@ -1018,7 +1087,7 @@ function loadBuild() {
 
 function saveBuild() {
   const tracks = B.tracks.map((t) => ({ ...t, events: t.part === 'voice' ? [] : t.events }));
-  try { localStorage.setItem(buildKey(B.song), JSON.stringify({ tracks, armedId: B.armedId, setup: B.song })); } catch { /* storage full */ }
+  try { localStorage.setItem(buildKey(B.song), JSON.stringify({ tracks, armedId: B.armedId, setup: setupKey(B.song) })); } catch { /* storage full */ }
 }
 
 function armedTrack() { return B.tracks.find((t) => t.id === B.armedId) || null; }
@@ -1309,7 +1378,7 @@ async function startBuildRun(kind) {
 
     const drums = !partCovered('drums', run);
     const bassOn = !partCovered('bass', run);
-    if (S.buildGuide && (drums || bassOn)) band.playBar(time, chord, { kind: bar.kind, fill: bar.fill, second, drums, bass: bassOn });
+    if (S.buildGuide && (drums || bassOn)) band.playBar(time, chord, { kind: bar.kind, fill: bar.fill, second, drums, bass: bassOn, ...bandFeel(songPreset(), bar) });
     // A click to keep time while recording, when no drums are playing.
     const otherDrums = B.tracks.some((t) => t.part === 'drums' && t !== track && !t.mute && trackHas(t));
     if (kind === 'record' && !otherDrums && !(S.buildGuide && drums)) for (let k = 0; k < 4; k++) engine.tick(time + k * q, k === 0);
@@ -1335,6 +1404,14 @@ async function startBuildRun(kind) {
         for (let s = 0; s < 16; s++) {
           const beat = stateAt(t.events, lo + s / 4);
           if (beat) v.kit.step(beat, s, time + (s * q) / 4);
+        }
+        continue;
+      }
+      if (t.part === 'chords' && S.chordStyle === 'pick') {
+        // Picked chords: one note of the held chord on each sixteenth.
+        for (let s = 0; s < 16; s++) {
+          const notes = stateAt(t.events, lo + s / 4);
+          if (notes) v.pick(pickNote(notes, s), time + (s * q) / 4, (q / 4) * 3, s % 8 === 0 ? 0.8 : 0.62);
         }
         continue;
       }
