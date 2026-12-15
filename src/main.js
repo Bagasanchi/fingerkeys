@@ -991,10 +991,19 @@ function loadBuild() {
   B.audio = new Map();
   let saved = null;
   try { saved = JSON.parse(localStorage.getItem(buildKey(id)) || 'null'); } catch { /* ignore */ }
-  // A song with its own band setup replaces an older, still empty track list once.
+  // A song with its own band setup is brought in once: tracks that are still
+  // empty take its instruments, and its missing tracks are added. Takes are kept.
   const setup = songPreset().tracks;
-  const recorded = saved?.tracks?.some((t) => (t.events || []).some((e) => e.v != null));
-  if (setup && saved?.tracks?.length && saved.setup !== id && !recorded) saved = null;
+  if (setup && saved?.tracks?.length && saved.setup !== id) {
+    const has = (t) => (t.events || []).some((e) => e.v != null);
+    for (const d of setup) {
+      const t = saved.tracks.find((x) => x.id === d.id);
+      if (!t) saved.tracks.push(newTrack(d.part, d.inst, d.id));
+      else if (!has(t) && t.part === d.part) { t.inst = d.inst; t.sound = null; }
+    }
+    saved.setup = id;
+    try { localStorage.setItem(buildKey(id), JSON.stringify(saved)); } catch { /* storage full */ }
+  }
   if (saved?.tracks?.length) {
     B.tracks = saved.tracks.map((t) => ({ ...newTrack(t.part, t.inst, t.id), ...t, events: t.part === 'voice' ? [] : (t.events || []) }));
     B.armedId = saved.armedId;
