@@ -432,9 +432,16 @@ function renderProgression() {
       </div>`;
     }).join('') + `<button type="button" class="ghost small" id="songRestart">Back to the start</button>`;
     // Keep the part you're in visible while you play through the song.
+    // Scrolls only the side panel, never the whole page.
     if (cur && cur.index !== lastSectionShown) {
+      const first = lastSectionShown === -1;
       lastSectionShown = cur.index;
-      box.querySelector('.prog-sec.on')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      const sec = box.querySelector('.prog-sec.on');
+      const pane = box.closest('.tabpane');
+      if (!first && sec && pane && pane.scrollHeight > pane.clientHeight) {
+        const top = sec.getBoundingClientRect().top - pane.getBoundingClientRect().top + pane.scrollTop - 12;
+        pane.scrollTo({ top, behavior: 'smooth' });
+      }
     }
   } else {
     box.innerHTML = rows.map(rowHtml).join('');
