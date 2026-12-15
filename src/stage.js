@@ -37,6 +37,17 @@ export class Stage {
     this.dpr = dpr;
   }
 
+  // Gradients are made once per canvas size, not every frame.
+  gradient(name, W, H, make) {
+    this.grads ||= {};
+    const key = `${name}:${W}x${H}`;
+    if (!this.grads[key]) {
+      for (const k of Object.keys(this.grads)) if (k.startsWith(`${name}:`)) delete this.grads[k];
+      this.grads[key] = make();
+    }
+    return this.grads[key];
+  }
+
   // Map a raw camera point (0..1) to canvas pixels, mirrored like a selfie.
   mapPoint(p) {
     const { cx, cy, cw, ch } = this.cover;
@@ -73,16 +84,20 @@ export class Stage {
       }
       ctx.restore();
       // Dim the picture a little with a gradient (canvas filters are very slow on some laptops).
-      const g = ctx.createLinearGradient(0, H * 0.55, 0, H);
-      g.addColorStop(0, 'rgba(0,0,0,0.08)');
-      g.addColorStop(1, 'rgba(0,0,0,0.55)');
-      ctx.fillStyle = g;
+      ctx.fillStyle = this.gradient('dim', W, H, () => {
+        const g = ctx.createLinearGradient(0, H * 0.55, 0, H);
+        g.addColorStop(0, 'rgba(0,0,0,0.08)');
+        g.addColorStop(1, 'rgba(0,0,0,0.55)');
+        return g;
+      });
       ctx.fillRect(0, 0, W, H);
     } else {
-      const g = ctx.createRadialGradient(W / 2, H * 0.4, 10, W / 2, H * 0.4, Math.max(W, H) * 0.7);
-      g.addColorStop(0, '#2a2420');
-      g.addColorStop(1, '#0d0c0b');
-      ctx.fillStyle = g;
+      ctx.fillStyle = this.gradient('bg', W, H, () => {
+        const g = ctx.createRadialGradient(W / 2, H * 0.4, 10, W / 2, H * 0.4, Math.max(W, H) * 0.7);
+        g.addColorStop(0, '#2a2420');
+        g.addColorStop(1, '#0d0c0b');
+        return g;
+      });
       ctx.fillRect(0, 0, W, H);
     }
 
@@ -152,7 +167,7 @@ export class Stage {
           if (x < from || x > to) continue;
           // Taper near the label gap and the edges.
           const edge = Math.min(1, x / (W * 0.08), (W - x) / (W * 0.08));
-          const y = baseY + s.wave[i] * amp * edge + Math.sin(i / 30 + t0) * 3 * dpr;
+          const y = s.silent ? baseY : baseY + s.wave[i] * amp * edge + Math.sin(i / 30 + t0) * 3 * dpr;
           if (!started) { path.moveTo(x, y); started = true; } else path.lineTo(x, y);
         }
       };

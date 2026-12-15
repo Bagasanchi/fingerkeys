@@ -518,6 +518,19 @@ function renderProgression() {
   }
   box.hidden = false;
   const slots = slotChords();
+  // While playing through a song only the highlighted chip moves, so update
+  // its classes instead of rebuilding the whole list every bar.
+  const buildKey = `${p.id}|${S.mode}|${(slots || []).map((c) => c?.name).join(",")}|${rows.length}`;
+  if (buildKey === renderProgression.key && box.firstChild) {
+    box.querySelectorAll('.chip').forEach((el) => {
+      const pos = Number(el.dataset.pos);
+      el.classList.toggle('now', pos === songPos);
+      el.classList.toggle('done', pos < songPos && !!p.sections);
+    });
+    if (p.sections) markSection(p, box);
+    return;
+  }
+  renderProgression.key = buildKey;
   let i = 0;
   const chip = (s) => {
     const html = `<button type="button" class="chip ${i === songPos ? 'now' : ''}${i < songPos && p.sections ? ' done' : ''}" data-pos="${i}"><small>${s}</small>${slots[s - 1]?.name || '?'}</button>`;
@@ -535,6 +548,16 @@ function renderProgression() {
         ${sec.hold ? `<p class="hint">${sec.hold}</p>` : ''}
       </div>`;
     }).join('') + `<button type="button" class="ghost small" id="songRestart">Back to the start</button>`;
+    markSection(p, box);
+  } else {
+    box.innerHTML = rows.map(rowHtml).join('');
+  }
+}
+
+function markSection(p, box) {
+  const cur = sectionAt(p, songPos);
+  box.querySelectorAll('.prog-sec').forEach((el, k) => el.classList.toggle('on', !!cur && cur.index === k));
+  {
     // Keep the part you're in visible while you play through the song.
     // Scrolls only the side panel, never the whole page.
     if (cur && cur.index !== lastSectionShown) {
@@ -547,8 +570,6 @@ function renderProgression() {
         pane.scrollTo({ top, behavior: 'smooth' });
       }
     }
-  } else {
-    box.innerHTML = rows.map(rowHtml).join('');
   }
 }
 
@@ -566,6 +587,7 @@ function applySong(id) {
   if (p.mode) { S.mode = p.mode; changes.push(p.mode); }
   if (p.tempo) { S.tempo = p.tempo; engine.setTempo(p.tempo); changes.push(`${p.tempo} BPM`); sliderPainters.forEach((f) => f()); }
   if (p.id === 'custom' && S.mode !== 'chords') { S.mode = 'chords'; }
+  if (p.instrument && S.instrument !== p.instrument) { pickInstrument(p.instrument, true); changes.push(INSTRUMENTS[p.instrument].name); }
   if (p.sound) { applySoundPreset(p.sound, true); changes.push(SOUND_PRESETS[p.sound].label + ' sound'); }
   paintMode();
   musicChanged();
@@ -642,11 +664,8 @@ function buildPanel() {
   const lite = $('#liteChk');
   lite.checked = S.lite;
   lite.addEventListener('change', () => {
-    S.lite = lite.checked;
-    tracker.lite = S.lite;
-    stage.lite = S.lite;
-    save();
-    if (camOn) switchCamera(tracker.cameraId);
+    if (!lite.checked) liteSwitchedOff = true;
+    setLite(lite.checked);
   });
   navigator.mediaDevices?.addEventListener?.('devicechange', () => { if (camOn) refreshCameras(); });
 
@@ -972,11 +991,15 @@ function loadBuild() {
   B.audio = new Map();
   let saved = null;
   try { saved = JSON.parse(localStorage.getItem(buildKey(id)) || 'null'); } catch { /* ignore */ }
+  // A song with its own band setup replaces an older, still empty track list once.
+  const setup = songPreset().tracks;
+  const recorded = saved?.tracks?.some((t) => (t.events || []).some((e) => e.v != null));
+  if (setup && saved?.tracks?.length && saved.setup !== id && !recorded) saved = null;
   if (saved?.tracks?.length) {
     B.tracks = saved.tracks.map((t) => ({ ...newTrack(t.part, t.inst, t.id), ...t, events: t.part === 'voice' ? [] : (t.events || []) }));
     B.armedId = saved.armedId;
   } else {
-    B.tracks = DEFAULT_TRACKS.map((d) => newTrack(d.part, d.inst, d.id));
+    B.tracks = (setup || DEFAULT_TRACKS).map((d) => newTrack(d.part, d.inst, d.id));
     B.armedId = B.tracks[0].id;
   }
   if (!B.tracks.some((t) => t.id === B.armedId)) B.armedId = B.tracks[0]?.id || null;
@@ -984,7 +1007,7 @@ function loadBuild() {
 
 function saveBuild() {
   const tracks = B.tracks.map((t) => ({ ...t, events: t.part === 'voice' ? [] : t.events }));
-  try { localStorage.setItem(buildKey(B.song), JSON.stringify({ tracks, armedId: B.armedId })); } catch { /* storage full */ }
+  try { localStorage.setItem(buildKey(B.song), JSON.stringify({ tracks, armedId: B.armedId, setup: B.song })); } catch { /* storage full */ }
 }
 
 function armedTrack() { return B.tracks.find((t) => t.id === B.armedId) || null; }
@@ -1689,6 +1712,16 @@ $('#shareBtn').addEventListener('click', async () => {
   } catch { /* cancelled */ }
 });
 
+let liteSwitchedOff = false;
+function setLite(on) {
+  S.lite = on;
+  $('#liteChk').checked = on;
+  tracker.lite = on;
+  stage.lite = on;
+  save();
+  if (camOn) switchCamera(tracker.cameraId);
+}
+
 let toastTimer;
 function toast(msg) {
   const t = $('#toast');
@@ -1722,6 +1755,24 @@ function tickSpeed(workMs) {
   speed.onSecond?.();
 }
 
+document.addEventListener('visibilitychange', () => {
+  Object.assign(speed, { frames: 0, work: 0, blocked: 0, t0: performance.now() });
+  speed.slow = 0;
+});
+
+// Turn on performance mode by itself when the page keeps running slowly,
+// unless the player switched it off themselves.
+speed.slow = 0;
+speed.onSecond = () => {
+  if (S.lite || liteSwitchedOff || document.hidden || performance.now() < 6000) { speed.slow = 0; return; }
+  const struggling = speed.fps < 24 || speed.blockedPct > 30;
+  speed.slow = struggling ? speed.slow + 1 : 0;
+  if (speed.slow < 3) return;
+  speed.slow = 0;
+  setLite(true);
+  toast('The page was running slowly, so Performance mode is now on. You can switch it off under Camera.');
+};
+
 // ---------------------------------------------------------------- draw loop
 function frame() {
   if (document.hidden) { requestAnimationFrame(frame); return; }
@@ -1730,18 +1781,37 @@ function frame() {
   const playingDesc = sounding() ? current.desc : null;
   const pickedDesc = !playingDesc && r.pick ? describeStep(r.pick) : null;
   const shown = playingDesc || pickedDesc;
-  Object.assign(stage.state, {
-    hands: camOn ? r.hands : [],
-    label: playingDesc ? playingDesc.label : '',
-    sub: playingDesc ? playingDesc.sub : '',
-    color: shown ? shown.color : STEP_COLORS[0],
-    wave: engine.ready ? engine.waveform.getValue() : null,
-    loop: { state: looper.state, progress: looper.progress() },
-    rec: recorder.recording,
-    recTime: recorder.recording ? performance.now() - recorder.startedAt : 0,
-    swap: S.swap,
-  });
-  stage.draw();
+  const wave = engine.ready ? engine.waveform.getValue() : null;
+  let loud = false;
+  if (wave) for (let i = 0; i < wave.length; i += 16) if (Math.abs(wave[i]) > 0.002) { loud = true; break; }
+  const label = playingDesc ? playingDesc.label : '';
+  const color = shown ? shown.color : STEP_COLORS[0];
+  const loopState = looper.state;
+  // Redraw the big picture only when something on it changed. Redrawing an
+  // unchanged picture 60 times a second kept weak laptops busy and made the
+  // whole page feel slow.
+  const vt = camOn ? tracker.video.currentTime : -1;
+  const sig = `${label}|${color}|${loopState}|${recorder.recording}|${S.swap}|${camOn}|${stage.box.width}x${stage.box.height}`;
+  const fading = Math.abs(stage.fade - (label ? 1 : 0)) > 0.01;
+  const changed = sig !== frame.sig || vt !== frame.vt || r !== frame.drawnR || loud || frame.loud
+    || fading || recorder.recording || loopState === 'playing' || loopState === 'recording';
+  const minGap = stage.lite ? 33 : 0; // performance mode draws at most 30 times a second
+  if (changed && tStart - (frame.lastDraw || 0) >= minGap) {
+    Object.assign(stage.state, {
+      hands: camOn ? r.hands : [],
+      label,
+      sub: playingDesc ? playingDesc.sub : '',
+      color,
+      wave,
+      silent: !loud,
+      loop: { state: loopState, progress: looper.progress() },
+      rec: recorder.recording,
+      recTime: recorder.recording ? performance.now() - recorder.startedAt : 0,
+      swap: S.swap,
+    });
+    stage.draw();
+    frame.sig = sig; frame.vt = vt; frame.drawnR = r; frame.loud = loud; frame.lastDraw = tStart;
+  }
   renderHint();
   if (r !== frame.lastR) { frame.lastR = r; renderPadStates(); }
   tickSpeed(performance.now() - tStart);
