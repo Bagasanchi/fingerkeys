@@ -1,7 +1,7 @@
 node_modules/
 dist/
 public/mediapipe/
-public/samples/
+public/samples/piano/
 .vercel/
 .DS_Store
 *.log

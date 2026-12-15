@@ -1387,8 +1387,8 @@ async function finishBuildRun(run) {
         t.sound = { attack: engine.sound.attack, ring: engine.sound.ring, drive: engine.sound.drive, vibrato: engine.sound.vibrato };
       }
       saveBuild();
-      const n = Math.ceil((toBeat - b.startBeat) / 4);
-      toast(`${PARTS[t.part].label} recorded (${n} bar${n === 1 ? '' : 's'}). Pick the next track, or press Record again to redo it.`);
+      const n = filledBars(t);
+      toast(`${PARTS[t.part].label} recorded, ${n} bar${n === 1 ? '' : 's'} with sound. Pick the next track, or press Record again to redo it.`);
     }
   }
   if (b.kind === 'mix' && b.mixRec) {
