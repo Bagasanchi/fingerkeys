@@ -185,7 +185,7 @@ export const SONG_PRESETS = [
       { name: 'Part 2', time: '0:30', rows: [[1, 2, 3, 4], [1, 2, 3, 5]] },
       { name: 'Part 3', time: '0:59', rows: [[1, 2, 3, 4], [1, 2, 3, 5]] },
       { name: 'Part 4', time: '1:29', rows: [[1, 2, 3, 4], [1, 2, 3, 5]] },
-      { name: 'Ending', time: '1:58', bars: 8, rows: [[1, 2, 3, 4], [1, 2, 3]], hold: 'Let the last A ring for two bars.' },
+      { name: 'Ending', time: '1:58', bars: 8, rows: [[1, 2, 3, 4], [1, 2, 3]], hold: 'Let the last A ring out to finish.' },
     ],
     help: 'The whole song, start to end: one chord per bar at a slow 65 BPM. Each part is 8 bars. The green chip is the chord to play next. Tap any chip to jump there.',
     source: 'Chords and bar counts from Chordify’s auto-detected chart, which matches the song’s 2:29 length. The chart has no section names, so the parts are just 8-bar blocks with rough start times. Check by ear against the song.',
