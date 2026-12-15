@@ -1,0 +1,22 @@
+{
+  "name": "fingerkeys",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Play piano with your hands: webcam finger gestures pick notes and chords",
+  "type": "module",
+  "scripts": {
+    "assets": "node scripts/copy-assets.mjs",
+    "dev": "npm run assets && vite",
+    "build": "npm run assets && vite build",
+    "preview": "vite preview",
+    "test": "node --test tests/*.test.mjs"
+  },
+  "dependencies": {
+    "@audio-samples/piano-mp3-velocity8": "^1.0.5",
+    "@mediapipe/tasks-vision": "^1.4.0",
+    "tone": "^15.1.22"
+  },
+  "devDependencies": {
+    "vite": "^8.4.3"
+  }
+}

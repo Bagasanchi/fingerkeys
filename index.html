@@ -1,0 +1,284 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>fingerkeys · play piano with your hands</title>
+  <meta name="description" content="Raise your fingers in front of your webcam to play piano notes and chords. Shape the sound, loop it and record yourself singing over it." />
+  <meta property="og:title" content="fingerkeys · play piano with your hands" />
+  <meta property="og:description" content="Raise your fingers to play notes and chords. Works in your browser with any webcam." />
+  <meta name="theme-color" content="#0d0c0b" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%E2%9C%8B%3C/text%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="/src/style.css" />
+</head>
+<body>
+  <header class="top">
+    <div class="brand">
+      <span class="logo">✋</span>
+      <span class="name">fingerkeys</span>
+      <span class="tag">play piano with your hands</span>
+    </div>
+    <div class="top-actions">
+      <button class="ghost" id="helpBtn" type="button">How to play</button>
+      <button class="ghost" id="shareBtn" type="button">Share link</button>
+    </div>
+  </header>
+
+  <main class="layout">
+    <section class="stage-wrap">
+      <div class="stage" id="stage">
+        <video id="video" playsinline muted></video>
+        <canvas id="canvas"></canvas>
+        <div class="hint-pill" id="hintPill" hidden></div>
+
+        <div class="start" id="startScreen">
+          <div class="start-card">
+            <h1>Play piano with your hands</h1>
+            <ol class="how">
+              <li><b>Left hand picks.</b> Raise 1 to 5 fingers to choose a note or chord. 🤘 is 6 and 🤟 is 7.</li>
+              <li><b>Right hand plays.</b> Raise one finger to play, make a fist to stop.</li>
+              <li><b>Sing along.</b> Pick the song preset, shape the sound and record yourself.</li>
+            </ol>
+            <button class="primary big" id="startBtn" type="button">Turn on camera and sound</button>
+            <button class="link" id="noCamBtn" type="button">No camera? Play with your keyboard or by tapping</button>
+            <p class="fine">Your camera picture stays on your device. Nothing is uploaded.</p>
+            <p class="error" id="startError" hidden></p>
+          </div>
+        </div>
+      </div>
+
+      <div class="guide">
+        <div class="guide-row">
+          <div class="guide-title"><span class="dot pick"></span>Left hand picks</div>
+          <div class="pads" id="pads"></div>
+        </div>
+        <div class="guide-row right">
+          <div class="guide-title"><span class="dot play"></span>Right hand plays</div>
+          <div class="play-guide" id="playGuide">
+            <span data-g="0"><b>✊</b> quiet</span>
+            <span data-g="1"><b>☝️</b> play</span>
+            <span data-g="2"><b>✌️</b> octave up</span>
+            <span data-g="3"><b>3</b> octave down</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <aside class="panel">
+      <nav class="tabs" role="tablist">
+        <button role="tab" class="tab on" data-tab="play" type="button">Play</button>
+        <button role="tab" class="tab" data-tab="sound" type="button">Sound</button>
+        <button role="tab" class="tab" data-tab="record" type="button">Record &amp; loop</button>
+      </nav>
+
+      <!-- PLAY -->
+      <div class="tabpane on" data-pane="play">
+        <div class="field">
+          <label>What your fingers play</label>
+          <div class="seg" id="modeSeg">
+            <button type="button" data-v="notes">Single notes</button>
+            <button type="button" data-v="chords">Chords</button>
+          </div>
+          <p class="hint" id="modeHint"></p>
+        </div>
+
+        <div class="field">
+          <label for="songSel">Song or chord set</label>
+          <select id="songSel"></select>
+          <p class="hint" id="songHint"></p>
+          <input id="customChords" type="text" placeholder="e.g. Am F C G" hidden autocomplete="off" spellcheck="false" />
+          <p class="hint warn" id="customErr" hidden></p>
+          <div class="progression" id="progression" hidden></div>
+          <p class="hint source" id="songSource" hidden></p>
+        </div>
+
+        <div class="field two">
+          <div>
+            <label for="keySel">Key</label>
+            <select id="keySel"></select>
+          </div>
+          <div>
+            <label for="scaleSel">Scale</label>
+            <select id="scaleSel"></select>
+          </div>
+        </div>
+        <p class="hint">The key is the "home" note of a song. Match the song you're singing, or leave it on C major if you're just playing around.</p>
+
+        <div class="field">
+          <label>Octave (how high or low)</label>
+          <div class="stepper">
+            <button type="button" id="octDown" aria-label="Lower">−</button>
+            <span id="octVal">4</span>
+            <button type="button" id="octUp" aria-label="Higher">+</button>
+          </div>
+          <p class="hint">Lower sounds deeper, higher sounds brighter. 4 is the middle of the piano.</p>
+        </div>
+
+        <div class="chord-only">
+          <div class="field">
+            <label class="check"><input type="checkbox" id="bassChk" /> Add a low bass note</label>
+            <p class="hint">Makes chords sound fuller, like playing with both hands on a real piano.</p>
+          </div>
+          <div class="field" id="seventhField">
+            <label class="check"><input type="checkbox" id="seventhChk" /> Richer chords (add 7ths)</label>
+            <p class="hint">Adds one extra note to each chord for a jazzier, softer feel.</p>
+          </div>
+          <div class="field slider" data-k="strum"></div>
+        </div>
+
+        <details class="more">
+          <summary>Hand settings</summary>
+          <div class="field">
+            <label>How you play</label>
+            <div class="seg" id="handSeg">
+              <button type="button" data-v="two">Two hands</button>
+              <button type="button" data-v="one">One hand</button>
+            </div>
+            <p class="hint" id="handHint"></p>
+          </div>
+          <div class="field">
+            <label class="check"><input type="checkbox" id="swapChk" /> Swap hands (right hand picks)</label>
+            <p class="hint">For left-handed players, or if the labels on screen show the wrong hand.</p>
+          </div>
+          <div class="field">
+            <label class="check"><input type="checkbox" id="tiltChk" /> Wrist tilt changes the tone</label>
+            <p class="hint">Lean your playing hand to the left for a darker sound, to the right for a brighter one. Straight up is normal.</p>
+          </div>
+          <div class="field">
+            <label class="check"><input type="checkbox" id="heightChk" /> Hand height sets loudness</label>
+            <p class="hint">Raise your playing hand higher for louder notes, lower it for softer ones.</p>
+          </div>
+        </details>
+      </div>
+
+      <!-- SOUND -->
+      <div class="tabpane" data-pane="sound">
+        <div class="field">
+          <label for="instSel">Instrument</label>
+          <select id="instSel"><option value="piano">Grand piano</option></select>
+          <p class="hint">A real recorded grand piano.</p>
+        </div>
+        <div class="field">
+          <label>Quick sounds</label>
+          <div class="presets" id="presets"></div>
+          <p class="hint">Start from one of these, then change the sliders below to make it yours.</p>
+        </div>
+        <h3 class="sub">Basics</h3>
+        <div class="field slider" data-k="volume"></div>
+        <div class="field slider" data-k="brightness"></div>
+        <div class="field slider" data-k="room"></div>
+        <div class="field slider" data-k="ring"></div>
+        <div class="field slider" data-k="touch"></div>
+        <details class="more">
+          <summary>More sound shaping</summary>
+          <div class="field slider" data-k="echo"></div>
+          <div class="field slider" data-k="echoRepeats"></div>
+          <div class="field">
+            <label for="echoSpeedSel">Echo speed</label>
+            <select id="echoSpeedSel">
+              <option value="4n">Slow (once per beat)</option>
+              <option value="8n.">Medium (bouncy)</option>
+              <option value="8n">Fast (twice per beat)</option>
+              <option value="16n">Very fast</option>
+            </select>
+            <p class="hint">Echoes follow the speed set under Record &amp; loop, so they stay in time.</p>
+          </div>
+          <div class="field slider" data-k="shimmer"></div>
+          <div class="field slider" data-k="warmth"></div>
+          <div class="field slider" data-k="body"></div>
+        </details>
+        <button type="button" class="ghost small" id="resetSound">Reset sound</button>
+      </div>
+
+      <!-- RECORD & LOOP -->
+      <div class="tabpane" data-pane="record">
+        <div class="explain">
+          <p><b>Recording</b> saves what you play, and your singing if you like, as a file you can keep or post.</p>
+          <p><b>Looping</b> repeats a short part you play, over and over, so you can sing or play on top of it. Like making your own backing track on the spot.</p>
+        </div>
+
+        <h3 class="sub">Record</h3>
+        <div class="field">
+          <div class="seg" id="recKindSeg">
+            <button type="button" data-v="video">Video and sound</button>
+            <button type="button" data-v="audio">Sound only</button>
+          </div>
+          <p class="hint">Video saves what's on screen (you, your hands and the notes), ready to post.</p>
+        </div>
+        <div class="field">
+          <label class="check"><input type="checkbox" id="voiceChk" /> Include my voice (microphone)</label>
+          <p class="hint">Headphones help, so the microphone hears only your voice and not the piano twice.</p>
+        </div>
+        <div class="field slider" data-k="mic"></div>
+        <button type="button" class="rec-btn" id="recBtn"><span class="rdot"></span><span id="recLabel">Start recording</span></button>
+        <div class="rec-result" id="recResult" hidden>
+          <video id="recVideo" controls playsinline hidden></video>
+          <audio id="recAudio" controls hidden></audio>
+          <a class="primary" id="recDownload" download>Download</a>
+          <p class="hint">Saved only on this device until you download it.</p>
+        </div>
+
+        <h3 class="sub">Loop</h3>
+        <button type="button" class="loop-btn" id="loopBtn">Start a loop</button>
+        <p class="hint" id="loopHint">Press, play a few notes or chords, then press again. What you played keeps repeating.</p>
+        <div class="loop-actions" id="loopActions" hidden>
+          <button type="button" class="ghost small" id="loopToggle">Pause loop</button>
+          <button type="button" class="ghost small" id="loopClear">Delete loop</button>
+        </div>
+        <div class="field">
+          <label class="check"><input type="checkbox" id="snapChk" /> Keep the loop in time with the beat</label>
+          <p class="hint">Rounds the loop length to whole beats so it doesn't drift.</p>
+        </div>
+
+        <h3 class="sub">Beat</h3>
+        <div class="field slider" data-k="tempo"></div>
+        <div class="field">
+          <label class="check"><input type="checkbox" id="clickChk" /> Play a click on every beat</label>
+          <p class="hint">A metronome to keep you in time. It isn't saved in recordings.</p>
+        </div>
+      </div>
+
+      <footer class="panel-foot">
+        <span class="keys">Keys: <kbd>1</kbd>–<kbd>7</kbd> play · <kbd>↑</kbd><kbd>↓</kbd> octave · <kbd>C</kbd> notes/chords</span>
+      </footer>
+    </aside>
+  </main>
+
+  <div class="modal" id="helpModal" hidden>
+    <div class="modal-card">
+      <button class="close" id="helpClose" type="button" aria-label="Close">×</button>
+      <h2>How to play</h2>
+      <div class="help-grid">
+        <div>
+          <h4>Left hand: pick</h4>
+          <p>Hold up 1, 2, 3, 4 or 5 fingers (thumb counts). Each number is a step of the key, shown on the pads under the video. For 6 make 🤘 (index and pinky), for 7 make 🤟 (thumb, index and pinky).</p>
+        </div>
+        <div>
+          <h4>Right hand: play</h4>
+          <p>One finger up plays what your left hand picks. Make a fist to go quiet. Two fingers plays it an octave higher, three fingers an octave lower. To play the same note again, close and open your right hand.</p>
+        </div>
+        <div>
+          <h4>Notes or chords</h4>
+          <p>Single notes play one key at a time, good for melodies. Chords play several notes together, good for backing your singing. Switch any time on the Play tab, or press <kbd>C</kbd>.</p>
+        </div>
+        <div>
+          <h4>Tips for good tracking</h4>
+          <p>Sit back so both hands fit in the picture, with light on your hands. Hold your palms toward the camera. The tags above your hands show what the app sees.</p>
+        </div>
+        <div>
+          <h4>Singing a song</h4>
+          <p>Pick the song in "Song or chord set". The pads show which finger plays which chord, and the hint tells you what comes next.</p>
+        </div>
+        <div>
+          <h4>Without a camera</h4>
+          <p>Hold keys <kbd>1</kbd>–<kbd>7</kbd>, or press and hold the pads under the video. Hold <kbd>Shift</kbd> for an octave up.</p>
+        </div>
+      </div>
+      <p class="fine">Piano: Salamander Grand Piano by Alexander Holm (CC BY 3.0). Hand tracking: Google MediaPipe.</p>
+    </div>
+  </div>
+
+  <div class="toast" id="toast" hidden></div>
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>

@@ -1,0 +1,7 @@
+node_modules/
+dist/
+public/mediapipe/
+public/samples/
+.vercel/
+.DS_Store
+*.log

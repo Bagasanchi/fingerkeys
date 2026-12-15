@@ -1,0 +1,204 @@
+// Music theory helpers: keys, scales, notes, chords and song presets.
+
+export const SHARP_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+export const FLAT_NAMES = ['C', 'Db', 'D', 'Eb', 'E', 'F', 'Gb', 'G', 'Ab', 'A', 'Bb', 'B'];
+
+// Key roots offered in the picker (pitch class + how it's written).
+export const KEY_ROOTS = [
+  { pc: 0, name: 'C' }, { pc: 1, name: 'C#' }, { pc: 2, name: 'D' }, { pc: 3, name: 'Eb' },
+  { pc: 4, name: 'E' }, { pc: 5, name: 'F' }, { pc: 6, name: 'F#' }, { pc: 7, name: 'G' },
+  { pc: 8, name: 'Ab' }, { pc: 9, name: 'A' }, { pc: 10, name: 'Bb' }, { pc: 11, name: 'B' },
+];
+
+export const SCALES = {
+  major: { label: 'Major (happy, bright)', steps: [0, 2, 4, 5, 7, 9, 11], family: 'major' },
+  minor: { label: 'Minor (sad, moody)', steps: [0, 2, 3, 5, 7, 8, 10], family: 'minor' },
+  majorPenta: { label: 'Major pentatonic (can’t sound wrong)', steps: [0, 2, 4, 7, 9], family: 'major' },
+  minorPenta: { label: 'Minor pentatonic (can’t sound wrong)', steps: [0, 3, 5, 7, 10], family: 'minor' },
+};
+
+// Keys whose signature uses flats, so notes are spelled with b instead of #.
+const FLAT_MAJOR = new Set([5, 10, 3, 8, 1, 6]); // F Bb Eb Ab Db Gb
+const FLAT_MINOR = new Set([2, 7, 0, 5, 10, 3]); // Dm Gm Cm Fm Bbm Ebm
+
+export function usesFlats(rootPc, family) {
+  if (family === 'minor') return FLAT_MINOR.has(rootPc);
+  if (rootPc === 1) return false; // write C# major with sharps (we label the root C#)
+  return FLAT_MAJOR.has(rootPc);
+}
+
+export function pcName(pc, flats) {
+  const p = ((pc % 12) + 12) % 12;
+  return (flats ? FLAT_NAMES : SHARP_NAMES)[p];
+}
+
+export function midiName(midi, flats) {
+  return pcName(midi, flats) + (Math.floor(midi / 12) - 1);
+}
+
+const ROMAN = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII'];
+
+/** The 7-note scale used for chords (pentatonic falls back to its parent scale). */
+export function chordScale(scaleId) {
+  return SCALES[scaleId].family === 'minor' ? SCALES.minor.steps : SCALES.major.steps;
+}
+
+/** Note for a step (1-based) in the chosen key, scale and octave. */
+export function noteForStep(step, { rootPc, scaleId, octave }) {
+  const steps = SCALES[scaleId].steps;
+  const d = step - 1;
+  const oct = Math.floor(d / steps.length);
+  const idx = d % steps.length;
+  const rootMidi = 12 * (octave + 1) + rootPc;
+  const midi = rootMidi + steps[idx] + 12 * oct;
+  return { midi, degreeIndex: idx, octaveUp: oct };
+}
+
+const QUALITY_BY_INTERVALS = {
+  '4,7': { suffix: '', kind: 'major' },
+  '3,7': { suffix: 'm', kind: 'minor' },
+  '3,6': { suffix: 'dim', kind: 'dim' },
+  '4,8': { suffix: 'aug', kind: 'aug' },
+};
+
+const SEVENTH_SUFFIX = {
+  'major,11': 'maj7', 'major,10': '7', 'minor,10': 'm7', 'minor,11': 'm(maj7)', 'dim,10': 'm7b5', 'dim,9': 'dim7',
+};
+
+/** Diatonic chord built on a step of the key. */
+export function diatonicChord(step, { rootPc, scaleId, sevenths }) {
+  const steps = chordScale(scaleId);
+  const family = SCALES[scaleId].family;
+  const flats = usesFlats(rootPc, family);
+  const d = (step - 1) % 7;
+  const deg = (k) => {
+    const i = d + k;
+    return steps[i % 7] + 12 * Math.floor(i / 7);
+  };
+  const base = deg(0);
+  const third = deg(2) - base;
+  const fifth = deg(4) - base;
+  const q = QUALITY_BY_INTERVALS[`${third},${fifth}`] || { suffix: '', kind: 'major' };
+  const intervals = [0, third, fifth];
+  let suffix = q.suffix;
+  if (sevenths) {
+    const sev = deg(6) - base;
+    intervals.push(sev);
+    suffix = SEVENTH_SUFFIX[`${q.kind},${sev}`] ?? suffix + '7';
+  }
+  const rootOfChord = (rootPc + base) % 12;
+  let roman = ROMAN[d];
+  if (q.kind === 'minor' || q.kind === 'dim') roman = roman.toLowerCase();
+  if (q.kind === 'dim') roman += '°';
+  return {
+    name: pcName(rootOfChord, flats) + suffix,
+    rootPc: rootOfChord,
+    intervals,
+    roman,
+  };
+}
+
+// Chord names typed by people: root letter, optional #/b, then a quality.
+const CHORD_TYPES = {
+  '': [0, 4, 7], 'maj': [0, 4, 7], 'M': [0, 4, 7],
+  'm': [0, 3, 7], 'min': [0, 3, 7], '-': [0, 3, 7],
+  '7': [0, 4, 7, 10], 'maj7': [0, 4, 7, 11], 'M7': [0, 4, 7, 11],
+  'm7': [0, 3, 7, 10], 'min7': [0, 3, 7, 10], '-7': [0, 3, 7, 10],
+  'dim': [0, 3, 6], 'o': [0, 3, 6], 'dim7': [0, 3, 6, 9], 'm7b5': [0, 3, 6, 10],
+  'aug': [0, 4, 8], '+': [0, 4, 8],
+  'sus2': [0, 2, 7], 'sus4': [0, 5, 7], 'sus': [0, 5, 7],
+  'add9': [0, 4, 7, 14], 'madd9': [0, 3, 7, 14], '6': [0, 4, 7, 9], 'm6': [0, 3, 7, 9],
+  '9': [0, 4, 7, 10, 14], 'm9': [0, 3, 7, 10, 14], 'maj9': [0, 4, 7, 11, 14],
+};
+const LETTER_PC = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 };
+
+/** Parse a chord like "F#m7" or "Bb". Returns null if it can't be read. */
+export function parseChord(text) {
+  const t = String(text).trim();
+  const m = /^([A-Ga-g])([#b♯♭]?)(.*?)(?:\/([A-Ga-g][#b]?))?$/.exec(t);
+  if (!m) return null;
+  let pc = LETTER_PC[m[1].toUpperCase()];
+  if (m[2] === '#' || m[2] === '♯') pc += 1;
+  if (m[2] === 'b' || m[2] === '♭') pc -= 1;
+  const type = m[3];
+  const intervals = CHORD_TYPES[type];
+  if (!intervals) return null;
+  let bassPc = null;
+  if (m[4]) {
+    bassPc = LETTER_PC[m[4][0].toUpperCase()] + (m[4][1] === '#' ? 1 : m[4][1] === 'b' ? -1 : 0);
+    bassPc = ((bassPc % 12) + 12) % 12;
+  }
+  const name = m[1].toUpperCase() + (m[2] ? (m[2] === '♯' ? '#' : m[2] === '♭' ? 'b' : m[2]) : '') + type + (m[4] ? '/' + m[4] : '');
+  return { name, rootPc: ((pc % 12) + 12) % 12, intervals: [...intervals], bassPc, roman: '' };
+}
+
+/**
+ * Turn a chord into MIDI notes. Chord tones sit in a window around the
+ * chosen octave so changes stay smooth, with an optional low bass note.
+ */
+export function voiceChord(chord, { octave, bass }) {
+  const center = 12 * (octave + 1) - 7; // octave 4 -> 53 (F3), window F3..E4
+  const notes = chord.intervals.map((iv) => {
+    if (iv >= 12) return null; // extensions handled below
+    let n = chord.rootPc + iv;
+    while (n < center) n += 12;
+    while (n >= center + 12) n -= 12;
+    return n;
+  }).filter((n) => n !== null);
+  for (const iv of chord.intervals) {
+    if (iv >= 12) {
+      let n = chord.rootPc + iv;
+      while (n < center + 12) n += 12;
+      while (n >= center + 24) n -= 12;
+      notes.push(n);
+    }
+  }
+  notes.sort((a, b) => a - b);
+  if (bass) {
+    const bpc = chord.bassPc ?? chord.rootPc;
+    let b = bpc;
+    while (b < center - 13) b += 12;
+    while (b >= center - 1) b -= 12;
+    notes.unshift(b);
+  }
+  return [...new Set(notes)];
+}
+
+/** Ready-made chord sets. Fingers 1..n map to slots in order. */
+export const SONG_PRESETS = [
+  {
+    id: 'scale',
+    title: 'Chords of the key (automatic)',
+    help: 'Each finger count plays the matching chord of the key you picked.',
+  },
+  {
+    id: 'fu',
+    title: 'f u – mxrningstar',
+    key: 11, scale: 'minor', tempo: 65, mode: 'chords', sound: 'nightdrive',
+    slots: ['Bm', 'F#m7', 'A', 'G', 'Em'],
+    progression: [[1, 2, 3, 4], [1, 2, 3, 5]],
+    help: 'Play 1 → 2 → 3 → 4, then 1 → 2 → 3 → 5, one chord per bar at a slow 65 BPM.',
+    source: 'Chords from Chordify’s auto-detected chart (Bm, F#m7, A, G, Em). Check them by ear against the song.',
+  },
+  {
+    id: 'pop4',
+    title: 'Four-chord pop (I V vi IV) in C',
+    key: 0, scale: 'major', tempo: 90, mode: 'chords',
+    slots: ['C', 'G', 'Am', 'F'],
+    progression: [[1, 2, 3, 4]],
+    help: 'The progression behind hundreds of pop songs. Play 1 → 2 → 3 → 4 and repeat.',
+  },
+  {
+    id: 'sad',
+    title: 'Sad ballad (vi IV I V) in G',
+    key: 7, scale: 'major', tempo: 72, mode: 'chords',
+    slots: ['Em', 'C', 'G', 'D'],
+    progression: [[1, 2, 3, 4]],
+    help: 'A moody loop that works under almost any slow melody.',
+  },
+  {
+    id: 'custom',
+    title: 'My own chords…',
+    help: 'Type up to 7 chords separated by spaces. Finger 1 plays the first one, and so on.',
+  },
+];

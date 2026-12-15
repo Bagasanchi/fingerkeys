@@ -1,0 +1,39 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { noteForStep, diatonicChord, parseChord, voiceChord, SONG_PRESETS } from '../src/music.js';
+
+test('E major steps match the reel (1=E, 3=G#, 4=A)', () => {
+  const o = { rootPc: 4, scaleId: 'major', octave: 4 };
+  assert.equal(noteForStep(1, o).midi, 64);
+  assert.equal(noteForStep(3, o).midi, 68);
+  assert.equal(noteForStep(4, o).midi, 69);
+  assert.equal(noteForStep(8, o).midi, 76);
+});
+
+test('diatonic chords in C major and B minor', () => {
+  const c = (s) => diatonicChord(s, { rootPc: 0, scaleId: 'major' });
+  assert.deepEqual([1, 2, 3, 4, 5, 6, 7].map((s) => c(s).name), ['C', 'Dm', 'Em', 'F', 'G', 'Am', 'Bdim']);
+  assert.equal(c(2).roman, 'ii');
+  assert.equal(diatonicChord(5, { rootPc: 0, scaleId: 'major', sevenths: true }).name, 'G7');
+  const b = (s) => diatonicChord(s, { rootPc: 11, scaleId: 'minor' }).name;
+  assert.deepEqual([1, 3, 4, 5, 6, 7].map(b), ['Bm', 'D', 'Em', 'F#m', 'G', 'A']);
+});
+
+test('parses typed chords', () => {
+  assert.deepEqual(parseChord('F#m7').intervals, [0, 3, 7, 10]);
+  assert.equal(parseChord('F#m7').rootPc, 6);
+  assert.equal(parseChord('Bb').rootPc, 10);
+  assert.equal(parseChord('Csus4').name, 'Csus4');
+  assert.equal(parseChord('Hm'), null);
+  assert.equal(parseChord('C/G').bassPc, 7);
+});
+
+test('voicing keeps chords in a window with a low bass', () => {
+  const v = voiceChord(parseChord('Bm'), { octave: 4, bass: true });
+  assert.deepEqual(v, [47, 54, 59, 62]);
+  for (const n of v.slice(1)) assert.ok(n >= 53 && n < 65);
+});
+
+test('song preset chords all parse', () => {
+  for (const p of SONG_PRESETS) if (p.slots) for (const s of p.slots) assert.ok(parseChord(s), s);
+});

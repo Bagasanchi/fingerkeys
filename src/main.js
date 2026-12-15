@@ -1,0 +1,739 @@
+import { SoundEngine, SOUND_PRESETS, DEFAULT_SOUND, INSTRUMENTS, Tone } from './audio.js';
+import { HandTracker } from './hands.js';
+import { decideStep } from './fingers.js';
+import { Stage, STEP_COLORS } from './stage.js';
+import { Recorder, Looper } from './recorder.js';
+import {
+  KEY_ROOTS, SCALES, SONG_PRESETS, noteForStep, diatonicChord, parseChord, voiceChord, usesFlats, pcName,
+} from './music.js';
+
+const $ = (s) => document.querySelector(s);
+const $$ = (s) => [...document.querySelectorAll(s)];
+
+// ---------------------------------------------------------------- settings
+const SAVE_KEY = 'fingerkeys:v1';
+const defaults = {
+  mode: 'notes', song: 'scale', custom: 'Am F C G', rootPc: 0, scaleId: 'major', octave: 4,
+  bass: true, sevenths: false, strum: 0.15, hands: 'two', swap: false, heightVol: false, tiltTone: true,
+  sound: { ...DEFAULT_SOUND }, soundPreset: 'grand', recKind: 'video', voice: true, mic: 0.5, snap: true,
+  tempo: 80, click: false,
+};
+let S = { ...defaults };
+try {
+  const saved = JSON.parse(localStorage.getItem(SAVE_KEY) || 'null');
+  if (saved) S = { ...defaults, ...saved, sound: { ...DEFAULT_SOUND, ...(saved.sound || {}) } };
+} catch { /* ignore */ }
+const save = () => localStorage.setItem(SAVE_KEY, JSON.stringify(S));
+let settingsVer = 0;
+
+// ---------------------------------------------------------------- engine parts
+const engine = new SoundEngine();
+engine.sound = { ...S.sound };
+engine.tempo = S.tempo;
+const video = $('#video');
+const canvas = $('#canvas');
+const stage = new Stage(canvas, video);
+const tracker = new HandTracker(video);
+tracker.swap = S.swap;
+const recorder = new Recorder(engine, canvas);
+const looper = new Looper(engine);
+
+let started = false;
+let camOn = false;
+let modelReady = false;
+let loadingMsg = '';
+
+// Start fetching the heavy files right away, before anyone presses Start.
+const modelPromise = tracker.loadModel().then(() => { modelReady = true; }).catch((e) => { console.error(e); throw e; });
+modelPromise.catch(() => {});
+const pianoPromise = INSTRUMENTS.piano.load();
+pianoPromise.catch(() => {});
+
+// ---------------------------------------------------------------- what each step plays
+function songPreset() { return SONG_PRESETS.find((p) => p.id === S.song) || SONG_PRESETS[0]; }
+
+function customChords() {
+  const words = S.custom.split(/[\s,|]+/).filter(Boolean).slice(0, 7);
+  const parsed = words.map((w) => ({ w, c: parseChord(w) }));
+  return { chords: parsed.map((p) => p.c).filter(Boolean), bad: parsed.filter((p) => !p.c).map((p) => p.w) };
+}
+
+/** Chord list for the current chord set, or null for "chords of the key". */
+function slotChords() {
+  const p = songPreset();
+  if (p.slots) return p.slots.map(parseChord);
+  if (p.id === 'custom') return customChords().chords;
+  return null;
+}
+
+function describeStep(step, octShift = 0) {
+  if (!step) return null;
+  const flats = usesFlats(S.rootPc, SCALES[S.scaleId].family);
+  const color = STEP_COLORS[(step - 1) % 7];
+  if (S.mode === 'chords') {
+    const slots = slotChords();
+    let chord;
+    if (slots) {
+      chord = slots[step - 1];
+      if (!chord) return null;
+    } else {
+      chord = diatonicChord(step, { rootPc: S.rootPc, scaleId: S.scaleId, sevenths: S.sevenths });
+    }
+    return {
+      notes: voiceChord(chord, { octave: S.octave + octShift, bass: S.bass }),
+      label: chord.name,
+      sub: chord.roman || `finger ${step}`,
+      color,
+    };
+  }
+  const scale = SCALES[S.scaleId];
+  const { midi, degreeIndex, octaveUp } = noteForStep(step, { rootPc: S.rootPc, scaleId: S.scaleId, octave: S.octave + octShift });
+  const roman = scale.steps.length === 7 ? ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII'][degreeIndex] : `note ${degreeIndex + 1}`;
+  return { notes: [midi], label: pcName(midi, flats), sub: roman + (octaveUp ? ' ↑' : ''), color };
+}
+
+// ---------------------------------------------------------------- playing
+let current = { key: null, notes: [], step: 0, desc: null };
+let songPos = 0;
+let manual = null; // { step, oct } from keyboard or pads
+
+function strumMs() { return S.mode === 'chords' ? Math.round(S.strum * 120) : 0; }
+
+function setPlaying(step, octShift, gain) {
+  const key = step ? `${step}|${octShift}|${settingsVer}` : null;
+  if (key === current.key) return;
+  if (current.notes.length) {
+    engine.noteOff(current.notes);
+    looper.capture('off', current.notes);
+  }
+  if (!step || !engine.ready) {
+    current = { key: null, notes: [], step: 0, desc: null };
+    renderPadStates();
+    return;
+  }
+  const d = describeStep(step, octShift);
+  if (!d) {
+    current = { key, notes: [], step, desc: null };
+    renderPadStates();
+    return;
+  }
+  const opts = { strumMs: strumMs(), gain };
+  engine.noteOn(d.notes, opts);
+  looper.capture('on', d.notes, opts);
+  current = { key, notes: d.notes, step, desc: d };
+  advanceSong(step);
+  renderPadStates();
+}
+
+function advanceSong(step) {
+  const p = songPreset();
+  if (!p.progression || S.mode !== 'chords') return;
+  const flat = p.progression.flat();
+  if (flat[songPos % flat.length] === step) {
+    songPos = (songPos + 1) % flat.length;
+    renderProgression();
+  }
+}
+
+function nextSongStep() {
+  const p = songPreset();
+  if (!p.progression || S.mode !== 'chords') return 0;
+  const flat = p.progression.flat();
+  return flat[songPos % flat.length];
+}
+
+// Called every camera frame.
+let tiltSmooth = 0;
+tracker.onUpdate = (r) => {
+  if (manual) return;
+  const { step, octave } = decideStep(r.pick, r.play, S.hands);
+  let gain = 1;
+  if (S.heightVol && r.playY != null) gain = Math.max(0.3, Math.min(1.15, 1.3 - r.playY * 1.1));
+  setPlaying(step, octave, gain);
+
+  const h = S.hands === 'one' ? r.pickHand : r.playHand;
+  let t = 0;
+  if (S.tiltTone && h) {
+    const deg = h.roll;
+    const dz = 8;
+    const adj = Math.abs(deg) < dz ? 0 : deg - Math.sign(deg) * dz;
+    t = Math.max(-1, Math.min(1, adj / 40));
+  }
+  tiltSmooth += (t - tiltSmooth) * 0.25;
+  if (Math.abs(tiltSmooth - (engine.tilt || 0)) > 0.02) engine.setTilt(tiltSmooth);
+};
+
+// ---------------------------------------------------------------- pads under the stage
+const FINGER_LABELS = ['1 ☝️', '2 ✌️', '3', '4', '5 🖐️', '6 🤘', '7 🤟'];
+
+function renderPads() {
+  const wrap = $('#pads');
+  wrap.innerHTML = '';
+  for (let step = 1; step <= 7; step++) {
+    const d = describeStep(step);
+    const el = document.createElement('div');
+    el.className = 'pad' + (d ? '' : ' empty');
+    el.dataset.step = step;
+    el.style.setProperty('--c', STEP_COLORS[step - 1]);
+    el.innerHTML = `<div class="fing">${FINGER_LABELS[step - 1]}</div><div class="nm">${d ? d.label : '–'}</div><div class="rn">${d ? d.sub : ''}</div>`;
+    if (d) {
+      const down = (e) => {
+        e.preventDefault();
+        el.setPointerCapture?.(e.pointerId);
+        manual = { step, oct: e.shiftKey ? 1 : 0 };
+        setPlaying(step, manual.oct, 1);
+      };
+      const up = () => {
+        if (manual?.step === step) { manual = null; setPlaying(0, 0, 1); }
+      };
+      el.addEventListener('pointerdown', down);
+      el.addEventListener('pointerup', up);
+      el.addEventListener('pointercancel', up);
+    }
+    wrap.appendChild(el);
+  }
+  renderPadStates();
+}
+
+function renderPadStates() {
+  const picked = manual ? manual.step : tracker.latest.pick;
+  const next = nextSongStep();
+  $$('#pads .pad').forEach((el) => {
+    const s = Number(el.dataset.step);
+    el.classList.toggle('on', current.step === s && current.notes.length > 0);
+    el.classList.toggle('picked', picked === s);
+    el.classList.toggle('next', next === s && current.step !== s);
+  });
+  const play = tracker.latest.play;
+  $$('#playGuide span').forEach((el) => {
+    const g = Number(el.dataset.g);
+    const on = play === g || (g === 1 && play >= 4);
+    el.classList.toggle('on', camOn && on);
+  });
+}
+
+// ---------------------------------------------------------------- hint above the stage
+function hintText() {
+  if (!started) return '';
+  if (loadingMsg) return loadingMsg;
+  const pickSide = S.swap ? 'right' : 'left';
+  const playSide = S.swap ? 'left' : 'right';
+  const next = nextSongStep();
+  const nextTxt = next ? ` · next: <b>${FINGER_LABELS[next - 1].split(' ')[0]}</b> (${describeStep(next)?.label})` : '';
+  if (current.notes.length) {
+    return `Playing <b>${current.desc.label}</b>${nextTxt || (S.hands === 'two' && !manual ? ` · make a fist with your ${playSide} hand to stop` : '')}`;
+  }
+  if (!camOn) return `Hold keys <b>1–7</b> or press the pads below to play${nextTxt}`;
+  if (!modelReady) return 'Loading hand tracking…';
+  const r = tracker.latest;
+  const pickH = r.pickHand;
+  const playH = r.playHand;
+  if (!pickH && !playH) return 'Hold your hands up so the camera can see them';
+  if (S.hands === 'one') {
+    if (!r.pick) return 'Raise 1 to 5 fingers to play';
+  } else {
+    if (pickH && !playH) return `Now raise <b>one finger</b> on your ${playSide} hand to play`;
+    if (!pickH && playH) return `Raise fingers on your <b>${pickSide} hand</b> to choose what to play`;
+    if (!r.pick) return `Your ${pickSide} hand is a fist. Raise fingers to choose`;
+    const d = describeStep(r.pick);
+    if (!d) return `Nothing is set for ${r.pick} fingers in this chord set`;
+    if (!r.play) return `Ready: <b>${d.label}</b>. Raise one ${playSide} finger to play it${nextTxt}`;
+  }
+  return '';
+}
+
+let lastHint = null;
+function renderHint() {
+  const t = hintText();
+  if (t === lastHint) return;
+  lastHint = t;
+  const el = $('#hintPill');
+  el.hidden = !t;
+  el.innerHTML = t;
+}
+
+// ---------------------------------------------------------------- side panel controls
+function seg(id, key, onChange) {
+  const el = $(id);
+  const paint = () => el.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.v === S[key]));
+  el.addEventListener('click', (e) => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    S[key] = b.dataset.v;
+    paint();
+    save();
+    onChange?.();
+  });
+  paint();
+  return paint;
+}
+
+const SLIDERS = {
+  strum: { label: 'Strum', ends: ['All at once', 'Spread like a harp'], hint: 'Plays the chord’s notes one after another, low to high.', get: () => S.strum, set: (v) => { S.strum = v; } },
+  volume: { label: 'Volume', ends: ['Quiet', 'Loud'], hint: 'How loud everything is.', sound: true },
+  brightness: { label: 'Brightness', ends: ['Dark, soft', 'Bright, sharp'], hint: 'Dark sounds mellow and warm. Bright cuts through, like a pop record.', sound: true },
+  room: { label: 'Room', ends: ['Small and dry', 'Huge hall'], hint: 'How big the space sounds. More room makes notes blend and float (this is called reverb).', sound: true },
+  ring: { label: 'Let notes ring', ends: ['Short', 'Long, like the pedal'], hint: 'How long notes keep sounding after you stop playing them.', sound: true },
+  touch: { label: 'Touch', ends: ['Soft press', 'Hard hit'], hint: 'How hard the keys are struck. Harder is louder and punchier.', sound: true },
+  echo: { label: 'Echo', ends: ['None', 'Lots'], hint: 'Repeats each note after it plays, like singing in a canyon (this is called delay).', sound: true },
+  echoRepeats: { label: 'Echo repeats', ends: ['One bounce', 'Many bounces'], hint: 'How many times the echo comes back. Needs some Echo turned up to hear it.', sound: true },
+  shimmer: { label: 'Shimmer', ends: ['Steady', 'Wobbly'], hint: 'A gentle wobble, like an old cassette or a dreamy keyboard (this is called chorus).', sound: true },
+  warmth: { label: 'Grit', ends: ['Clean', 'Fuzzy'], hint: 'Adds a fuzzy, worn edge. A little goes a long way.', sound: true },
+  body: { label: 'Low end', ends: ['Thin', 'Full and deep'], hint: 'Turns the bass part of the sound down or up.', sound: true },
+  mic: { label: 'Voice level', ends: ['Quieter', 'Louder'], hint: 'How loud your voice is in the recording, compared with the piano.', get: () => S.mic, set: (v) => { S.mic = v; recorder.setMicLevel(v * 2); } },
+  tempo: { label: 'Speed', ends: ['Slow', 'Fast'], hint: 'Beats per minute. For the f u preset it’s set to 65.', min: 40, max: 160, step: 1, fmt: (v) => `${v} BPM`, get: () => S.tempo, set: (v) => { S.tempo = v; engine.setTempo(v); } },
+};
+
+const sliderPainters = [];
+function buildSliders() {
+  $$('.field.slider').forEach((wrap) => {
+    const k = wrap.dataset.k;
+    const def = SLIDERS[k];
+    const id = 'sl-' + k + '-' + Math.random().toString(36).slice(2, 6);
+    const min = def.min ?? 0;
+    const max = def.max ?? 1;
+    const step = def.step ?? 0.01;
+    wrap.innerHTML = `<div class="top-row"><label for="${id}">${def.label}</label><span class="val"></span></div>
+      <input type="range" id="${id}" min="${min}" max="${max}" step="${step}" />
+      <div class="ends"><span>${def.ends[0]}</span><span>${def.ends[1]}</span></div>
+      <p class="hint">${def.hint}</p>`;
+    const input = wrap.querySelector('input');
+    const val = wrap.querySelector('.val');
+    const get = () => (def.sound ? S.sound[k] : def.get());
+    const paint = () => {
+      const v = get();
+      input.value = v;
+      val.textContent = def.fmt ? def.fmt(v) : `${Math.round(v * 100)}%`;
+    };
+    input.addEventListener('input', () => {
+      const v = Number(input.value);
+      if (def.sound) {
+        S.sound[k] = v;
+        engine.setSound({ [k]: v });
+        S.soundPreset = null;
+        paintPresets();
+      } else def.set(v);
+      paint();
+      save();
+    });
+    paint();
+    sliderPainters.push(paint);
+  });
+}
+
+function paintPresets() {
+  $$('#presets button').forEach((b) => b.classList.toggle('on', b.dataset.id === S.soundPreset));
+}
+
+function applySoundPreset(id, quiet) {
+  const p = SOUND_PRESETS[id];
+  if (!p) return;
+  const { label, hint, ...vals } = p;
+  vals.volume = S.sound.volume; // keep the listener's volume
+  S.sound = { ...vals };
+  S.soundPreset = id;
+  engine.setSound(S.sound);
+  sliderPainters.forEach((f) => f());
+  $('#echoSpeedSel').value = S.sound.echoSpeed;
+  paintPresets();
+  save();
+  if (!quiet) toast(`Sound: ${label}`);
+}
+
+function buildPresets() {
+  const wrap = $('#presets');
+  for (const [id, p] of Object.entries(SOUND_PRESETS)) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.dataset.id = id;
+    b.innerHTML = `<b>${p.label}</b><span>${p.hint}</span>`;
+    b.addEventListener('click', () => applySoundPreset(id));
+    wrap.appendChild(b);
+  }
+  paintPresets();
+}
+
+function musicChanged() {
+  settingsVer++;
+  save();
+  renderPads();
+  renderProgression();
+  paintPlayPanel();
+}
+
+function paintPlayPanel() {
+  const chords = S.mode === 'chords';
+  $$('.chord-only').forEach((el) => { el.hidden = !chords; });
+  $('#modeHint').textContent = chords
+    ? 'Each finger count plays a full chord (several notes at once). Great for backing your singing.'
+    : 'Each finger count plays one note. Good for melodies and picking out tunes.';
+  const p = songPreset();
+  $('#songHint').textContent = p.help;
+  $('#customChords').hidden = p.id !== 'custom';
+  $('#songSource').hidden = !p.source;
+  $('#songSource').textContent = p.source || '';
+  $('#seventhField').hidden = !!slotChords();
+  if (p.id === 'custom') {
+    const { bad } = customChords();
+    $('#customErr').hidden = !bad.length;
+    $('#customErr').textContent = bad.length ? `I couldn’t read: ${bad.join(', ')}. Try names like Am, F#m7, Bb or Csus4.` : '';
+  } else $('#customErr').hidden = true;
+  if (chords && slotChords() && SCALES[S.scaleId] && p.id === 'custom') { /* key only matters for notes mode here */ }
+  $('#keySel').value = String(S.rootPc);
+  $('#scaleSel').value = S.scaleId;
+  $('#songSel').value = S.song;
+  $('#octVal').textContent = S.octave;
+  $('#bassChk').checked = S.bass;
+  $('#seventhChk').checked = S.sevenths;
+  $('#handHint').textContent = S.hands === 'two'
+    ? 'Like the video: one hand picks, the other starts and stops the sound.'
+    : 'Just one hand: raise fingers and it plays right away. Make a fist to stop. 🤘 and 🤟 still work.';
+  $('#playGuide').classList.toggle('single', S.hands === 'one');
+  $('#playGuide').hidden = S.hands === 'one';
+}
+
+function renderProgression() {
+  const p = songPreset();
+  const box = $('#progression');
+  if (!p.progression || S.mode !== 'chords') {
+    box.hidden = true;
+    return;
+  }
+  box.hidden = false;
+  const slots = slotChords();
+  let i = 0;
+  box.innerHTML = p.progression.map((row) => `<div class="prog-row">${row.map((s) => {
+    const html = `<span class="chip ${i === songPos ? 'now' : ''}"><small>${s}</small>${slots[s - 1]?.name || '?'}</span>`;
+    i++;
+    return html;
+  }).join('<span class="arrow">→</span>')}</div>`).join('');
+}
+
+function applySong(id) {
+  S.song = id;
+  songPos = 0;
+  const p = songPreset();
+  const changes = [];
+  if (p.key != null) {
+    S.rootPc = p.key;
+    S.scaleId = p.scale;
+    changes.push(`${pcName(p.key, usesFlats(p.key, SCALES[p.scale].family))} ${p.scale}`);
+  }
+  if (p.mode) { S.mode = p.mode; changes.push(p.mode); }
+  if (p.tempo) { S.tempo = p.tempo; engine.setTempo(p.tempo); changes.push(`${p.tempo} BPM`); sliderPainters.forEach((f) => f()); }
+  if (p.id === 'custom' && S.mode !== 'chords') { S.mode = 'chords'; }
+  if (p.sound) { applySoundPreset(p.sound, true); changes.push(SOUND_PRESETS[p.sound].label + ' sound'); }
+  paintMode();
+  musicChanged();
+  if (changes.length) toast(`Set up for ${p.title}: ${changes.join(', ')}`);
+}
+
+let paintMode = () => {};
+let paintRecKind = () => {};
+
+function buildPanel() {
+  // Tabs
+  $$('.tab').forEach((t) => t.addEventListener('click', () => {
+    $$('.tab').forEach((x) => x.classList.toggle('on', x === t));
+    $$('.tabpane').forEach((p) => p.classList.toggle('on', p.dataset.pane === t.dataset.tab));
+  }));
+
+  paintMode = seg('#modeSeg', 'mode', musicChanged);
+  seg('#handSeg', 'hands', () => { paintPlayPanel(); });
+  paintRecKind = seg('#recKindSeg', 'recKind');
+
+  const songSel = $('#songSel');
+  songSel.innerHTML = SONG_PRESETS.map((p) => `<option value="${p.id}">${p.title}</option>`).join('');
+  songSel.addEventListener('change', () => applySong(songSel.value));
+  const custom = $('#customChords');
+  custom.value = S.custom;
+  custom.addEventListener('input', () => { S.custom = custom.value; musicChanged(); });
+
+  $('#keySel').innerHTML = KEY_ROOTS.map((k) => `<option value="${k.pc}">${k.name}</option>`).join('');
+  $('#keySel').addEventListener('change', (e) => { S.rootPc = Number(e.target.value); musicChanged(); });
+  $('#scaleSel').innerHTML = Object.entries(SCALES).map(([id, s]) => `<option value="${id}">${s.label}</option>`).join('');
+  $('#scaleSel').addEventListener('change', (e) => { S.scaleId = e.target.value; musicChanged(); });
+
+  $('#octDown').addEventListener('click', () => shiftOctave(-1));
+  $('#octUp').addEventListener('click', () => shiftOctave(1));
+  $('#bassChk').addEventListener('change', (e) => { S.bass = e.target.checked; musicChanged(); });
+  $('#seventhChk').addEventListener('change', (e) => { S.sevenths = e.target.checked; musicChanged(); });
+
+  const swap = $('#swapChk');
+  swap.checked = S.swap;
+  swap.addEventListener('change', () => { S.swap = swap.checked; tracker.swap = S.swap; save(); });
+  const height = $('#heightChk');
+  height.checked = S.heightVol;
+  height.addEventListener('change', () => { S.heightVol = height.checked; save(); });
+  const tilt = $('#tiltChk');
+  tilt.checked = S.tiltTone;
+  tilt.addEventListener('change', () => { S.tiltTone = tilt.checked; if (!S.tiltTone) engine.setTilt(0); save(); });
+
+  buildPresets();
+  buildSliders();
+  const echoSpeed = $('#echoSpeedSel');
+  echoSpeed.value = S.sound.echoSpeed;
+  echoSpeed.addEventListener('change', () => {
+    S.sound.echoSpeed = echoSpeed.value;
+    engine.setSound({ echoSpeed: echoSpeed.value });
+    save();
+  });
+  $('#resetSound').addEventListener('click', () => applySoundPreset('grand'));
+
+  const voice = $('#voiceChk');
+  voice.checked = S.voice;
+  voice.addEventListener('change', () => { S.voice = voice.checked; save(); });
+  const snap = $('#snapChk');
+  snap.checked = S.snap;
+  snap.addEventListener('change', () => { S.snap = snap.checked; save(); });
+  const click = $('#clickChk');
+  click.checked = S.click;
+  click.addEventListener('change', () => { S.click = click.checked; save(); updateClick(); });
+
+  $('#recBtn').addEventListener('click', toggleRecording);
+  $('#loopBtn').addEventListener('click', loopPress);
+  $('#loopToggle').addEventListener('click', () => {
+    if (looper.state === 'playing') looper.stopPlaying();
+    else looper.play();
+  });
+  $('#loopClear').addEventListener('click', () => looper.clear());
+  looper.onChange = paintLoop;
+  paintLoop();
+
+  paintPlayPanel();
+}
+
+function shiftOctave(d) {
+  S.octave = Math.max(1, Math.min(6, S.octave + d));
+  musicChanged();
+}
+
+// ---------------------------------------------------------------- record & loop
+let recTimer = null;
+async function toggleRecording() {
+  const btn = $('#recBtn');
+  if (!engine.ready) await ensureEngine();
+  if (recorder.recording) {
+    btn.disabled = true;
+    const res = await recorder.stop();
+    btn.disabled = false;
+    btn.classList.remove('on');
+    $('#recLabel').textContent = 'Start recording';
+    clearInterval(recTimer);
+    if (res) {
+      const v = $('#recVideo');
+      const a = $('#recAudio');
+      v.hidden = !res.video;
+      a.hidden = res.video;
+      (res.video ? v : a).src = res.url;
+      const dl = $('#recDownload');
+      dl.href = res.url;
+      const stamp = new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-');
+      dl.download = `fingerkeys-${stamp}.${res.ext}`;
+      dl.textContent = `Download ${res.video ? 'video' : 'sound'} (.${res.ext})`;
+      $('#recResult').hidden = false;
+    }
+    return;
+  }
+  try {
+    await recorder.start({ video: S.recKind === 'video', voice: S.voice, micLevel: S.mic * 2 });
+  } catch (e) {
+    console.warn(e);
+    if (S.voice) {
+      toast('I couldn’t use the microphone, so this recording has the piano only.');
+      await recorder.start({ video: S.recKind === 'video', voice: false });
+    } else {
+      toast('Recording isn’t supported in this browser.');
+      return;
+    }
+  }
+  btn.classList.add('on');
+  $('#recLabel').textContent = 'Stop recording';
+  $('#recResult').hidden = true;
+}
+
+function loopPress() {
+  if (!engine.ready) return toast('Press Start first so the sound can turn on.');
+  if (looper.state === 'recording') {
+    const ok = looper.finishRecording(current.notes);
+    if (!ok) toast('Nothing was played, so there’s no loop yet. Try again and play a few notes.');
+    return;
+  }
+  looper.startRecording({ snapBeats: S.snap });
+  if (current.notes.length) looper.capture('on', current.notes, { strumMs: strumMs() });
+}
+
+function paintLoop() {
+  const btn = $('#loopBtn');
+  const st = looper.state;
+  btn.classList.toggle('rec', st === 'recording');
+  btn.classList.toggle('play', st === 'playing');
+  btn.textContent = st === 'recording' ? '● Recording the loop. Press to close it' : st === 'empty' ? 'Start a loop' : 'Record a new loop';
+  $('#loopActions').hidden = st === 'empty' || st === 'recording';
+  $('#loopToggle').textContent = st === 'playing' ? 'Pause loop' : 'Play loop';
+  $('#loopHint').textContent = {
+    empty: 'Press, play a few notes or chords, then press again. What you played keeps repeating.',
+    recording: 'Play your part now. Press the button again when you want it to start repeating.',
+    playing: 'Your loop is repeating. Play or sing along on top of it.',
+    stopped: 'Loop paused. Press Play loop to hear it again.',
+  }[st];
+}
+
+let clickId = null;
+let beatCount = 0;
+function updateClick() {
+  const tr = Tone.getTransport();
+  if (clickId != null) { tr.clear(clickId); clickId = null; }
+  if (S.click && engine.ready) {
+    beatCount = 0;
+    clickId = tr.scheduleRepeat((time) => { engine.tick(time, beatCount % 4 === 0); beatCount++; }, '4n');
+    if (tr.state !== 'started') tr.start('+0.05');
+  }
+}
+
+// ---------------------------------------------------------------- keyboard
+const heldKeys = new Set();
+window.addEventListener('keydown', (e) => {
+  if (e.target.matches('input[type=text], select') || e.metaKey || e.ctrlKey || e.altKey) return;
+  const n = Number(e.code.replace('Digit', '').replace('Numpad', ''));
+  if (n >= 1 && n <= 7 && /Digit|Numpad/.test(e.code)) {
+    e.preventDefault();
+    if (e.repeat || heldKeys.has(n)) return;
+    heldKeys.add(n);
+    if (!engine.ready) return;
+    manual = { step: n, oct: e.shiftKey ? 1 : 0 };
+    setPlaying(n, manual.oct, 1);
+    return;
+  }
+  if (e.key === 'ArrowUp') { e.preventDefault(); shiftOctave(1); }
+  if (e.key === 'ArrowDown') { e.preventDefault(); shiftOctave(-1); }
+  if (e.key === 'c' || e.key === 'C') {
+    S.mode = S.mode === 'chords' ? 'notes' : 'chords';
+    paintMode();
+    musicChanged();
+    toast(S.mode === 'chords' ? 'Chords' : 'Single notes');
+  }
+});
+window.addEventListener('keyup', (e) => {
+  const n = Number(e.code.replace('Digit', '').replace('Numpad', ''));
+  if (!heldKeys.has(n)) return;
+  heldKeys.delete(n);
+  if (manual?.step === n) {
+    const others = [...heldKeys];
+    if (others.length) {
+      const m = others[others.length - 1];
+      manual = { step: m, oct: manual.oct };
+      setPlaying(m, manual.oct, 1);
+    } else {
+      manual = null;
+      setPlaying(0, 0, 1);
+    }
+  }
+});
+
+// ---------------------------------------------------------------- start
+async function ensureEngine() {
+  if (engine.ready) return;
+  loadingMsg = 'Loading piano sounds…';
+  await pianoPromise;
+  await engine.init();
+  engine.setTempo(S.tempo);
+  loadingMsg = '';
+  updateClick();
+}
+
+$('#startBtn').addEventListener('click', async () => {
+  const btn = $('#startBtn');
+  const err = $('#startError');
+  btn.disabled = true;
+  btn.textContent = 'Starting…';
+  err.hidden = true;
+  Tone.start(); // must happen right inside the click
+  started = true;
+  const enginePromise = ensureEngine();
+  try {
+    await tracker.startCamera();
+    camOn = true;
+    stage.state.camOn = true;
+  } catch (e) {
+    console.warn(e);
+    err.hidden = false;
+    err.textContent = e && e.name === 'NotAllowedError'
+      ? 'The camera was blocked. Allow it in your browser’s address bar and try again, or play with your keyboard instead.'
+      : 'I couldn’t start a camera on this device. You can still play with your keyboard or by tapping the pads.';
+    btn.disabled = false;
+    btn.textContent = 'Try the camera again';
+    await enginePromise;
+    return;
+  }
+  $('#startScreen').hidden = true;
+  try {
+    await enginePromise;
+  } catch (e) {
+    console.error(e);
+    toast('The piano sounds didn’t load. Check your connection and reload.');
+  }
+  try {
+    await modelPromise;
+    tracker.start();
+  } catch (e) {
+    console.error(e);
+    toast('Hand tracking couldn’t start in this browser. Try Chrome, or use keys 1–7.');
+  }
+});
+
+$('#noCamBtn').addEventListener('click', async () => {
+  Tone.start();
+  started = true;
+  $('#startScreen').hidden = true;
+  try { await ensureEngine(); } catch (e) { console.error(e); toast('The piano sounds didn’t load. Check your connection and reload.'); }
+});
+
+// ---------------------------------------------------------------- help, share, toast
+$('#helpBtn').addEventListener('click', () => { $('#helpModal').hidden = false; });
+$('#helpClose').addEventListener('click', () => { $('#helpModal').hidden = true; });
+$('#helpModal').addEventListener('click', (e) => { if (e.target.id === 'helpModal') $('#helpModal').hidden = true; });
+$('#shareBtn').addEventListener('click', async () => {
+  const url = location.origin + '/';
+  try {
+    if (navigator.share && /Mobi|Android|iPhone/i.test(navigator.userAgent)) await navigator.share({ title: 'fingerkeys', text: 'Play piano with your hands', url });
+    else { await navigator.clipboard.writeText(url); toast('Link copied'); }
+  } catch { /* cancelled */ }
+});
+
+let toastTimer;
+function toast(msg) {
+  const t = $('#toast');
+  t.textContent = msg;
+  t.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { t.hidden = true; }, 2600);
+}
+
+// ---------------------------------------------------------------- draw loop
+function frame() {
+  const r = tracker.latest;
+  const playingDesc = current.notes.length ? current.desc : null;
+  const pickedDesc = !playingDesc && r.pick ? describeStep(r.pick) : null;
+  const shown = playingDesc || pickedDesc;
+  Object.assign(stage.state, {
+    hands: camOn ? r.hands : [],
+    label: playingDesc ? playingDesc.label : '',
+    sub: playingDesc ? playingDesc.sub : '',
+    color: shown ? shown.color : STEP_COLORS[0],
+    wave: engine.ready ? engine.waveform.getValue() : null,
+    loop: { state: looper.state, progress: looper.progress() },
+    rec: recorder.recording,
+    recTime: recorder.recording ? performance.now() - recorder.startedAt : 0,
+    swap: S.swap,
+  });
+  stage.draw();
+  renderHint();
+  if (r !== frame.lastR) { frame.lastR = r; renderPadStates(); }
+  requestAnimationFrame(frame);
+}
+
+buildPanel();
+renderPads();
+renderProgression();
+requestAnimationFrame(frame);
